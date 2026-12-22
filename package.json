@@ -1,0 +1,15 @@
+{
+  "name": "meilox-linux-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "description": "MeiloX-Linux: Apple Music Liquid Glass Multi-Source Desktop Music Client",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "dev": "pnpm --filter @meilox/desktop dev",
+    "dev:tauri": "pnpm --filter @meilox/desktop tauri dev",
+    "build": "pnpm --filter @meilox/desktop build",
+    "typecheck": "pnpm --filter @meilox/desktop typecheck",
+    "test": "pnpm --filter @meilox/desktop test",
+    "verify": "./scripts/verify-all.sh"
+  }
+}

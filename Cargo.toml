@@ -1,0 +1,62 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/meilox-model",
+  "crates/meilox-storage",
+  "crates/meilox-plugin",
+  "crates/meilox-lyrics",
+  "crates/meilox-local",
+  "crates/meilox-audio",
+  "crates/meilox-platform",
+  "crates/meilox-core",
+  "apps/desktop/src-tauri",
+]
+default-members = [
+  "crates/meilox-model",
+  "crates/meilox-storage",
+  "crates/meilox-plugin",
+  "crates/meilox-lyrics",
+  "crates/meilox-local",
+  "crates/meilox-audio",
+  "crates/meilox-platform",
+  "crates/meilox-core",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+meilox-model = { path = "crates/meilox-model" }
+meilox-storage = { path = "crates/meilox-storage" }
+meilox-plugin = { path = "crates/meilox-plugin" }
+meilox-lyrics = { path = "crates/meilox-lyrics" }
+meilox-local = { path = "crates/meilox-local" }
+meilox-audio = { path = "crates/meilox-audio" }
+meilox-platform = { path = "crates/meilox-platform" }
+meilox-core = { path = "crates/meilox-core" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+url = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+hex = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
+lofty = "0.22"
+walkdir = "2"
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+doc_markdown = "allow"
