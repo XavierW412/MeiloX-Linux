@@ -36,7 +36,9 @@ export function AccountModal() {
     setAccountModalOpen(false);
   };
 
-  const handleNavigate = (target: 'cloud' | 'downloads' | 'settings' | 'sources') => {
+  const handleNavigate = (
+    target: 'cloud' | 'downloads' | 'messages' | 'security' | 'settings' | 'sources',
+  ) => {
     setConfirmingLogout(false);
     setAccountModalOpen(false);
     setRoute(target);
@@ -116,7 +118,7 @@ export function AccountModal() {
               <div className="overflow-hidden rounded-[12px] bg-[var(--mx-group-fill)]">
                 <button
                   type="button"
-                  onClick={() => handleNavigate('settings')}
+                  onClick={() => handleNavigate('messages')}
                   className="flex h-[42px] w-full items-center justify-between px-3.5 text-[14px] hover:bg-[var(--mx-pill-hover)]"
                 >
                   <span className="flex items-center gap-2.5">
@@ -154,7 +156,7 @@ export function AccountModal() {
               <div className="overflow-hidden rounded-[12px] bg-[var(--mx-group-fill)]">
                 <button
                   type="button"
-                  onClick={() => handleNavigate('settings')}
+                  onClick={() => handleNavigate('security')}
                   className="flex h-[42px] w-full items-center justify-between px-3.5 text-[14px] hover:bg-[var(--mx-pill-hover)]"
                 >
                   <span className="flex items-center gap-2.5">

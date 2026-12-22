@@ -432,6 +432,90 @@ export interface AudioOutputDeviceInfoDto {
   isDefault: boolean;
 }
 
+export interface CommentRowDto {
+  commentId: string;
+  userId: string;
+  nickname: string;
+  avatarUrl?: string | null;
+  content: string;
+  time: number;
+  timeStr?: string | null;
+  liked: boolean;
+  likedCount: number;
+  replyCount: number;
+}
+
+export interface CommentPageDto {
+  comments: CommentRowDto[];
+  hasMore: boolean;
+  cursor?: string | null;
+  totalCount: number;
+}
+
+export interface PrivateConversationDto {
+  id: string;
+  peerId: string;
+  peerName: string;
+  peerAvatar?: string | null;
+  lastMessageTime: number;
+  summary: string;
+  unreadCount: number;
+  isOfficialGroup: boolean;
+}
+
+export interface PrivateMessageDto {
+  id: string;
+  fromId: string;
+  fromName: string;
+  time: number;
+  text: string;
+}
+
+export interface CloudSongDto {
+  id: string;
+  name: string;
+  artist: string;
+  album: string;
+  coverUrl?: string | null;
+  durationMs: number;
+  fileSize: number;
+  bitrate: number;
+  addTime: number;
+}
+
+export interface CloudPageDto {
+  songs: CloudSongDto[];
+  count: number;
+  usedSize: number;
+  maxSize: number;
+  hasMore: boolean;
+  nextOffset: number;
+}
+
+export interface AccountBindingDto {
+  bindingType: number;
+  bound: boolean;
+  displayName: string;
+}
+
+export interface AccountDeviceDto {
+  key: string;
+  name: string;
+  region: string;
+  lastActiveTime: number;
+  current: boolean;
+  os: string;
+}
+
+export interface AccountSecuritySummaryDto {
+  phoneMasked?: string | null;
+  phoneBound: boolean;
+  protectionEnabled?: boolean | null;
+  deviceCount?: number | null;
+  bindings: AccountBindingDto[];
+  errors: string[];
+}
+
 export interface BootstrapPayloadDto {
   platform: {
     os: string;
@@ -1159,4 +1243,97 @@ export async function listAudioOutputDevicesIpc(): Promise<AudioOutputDeviceInfo
 export async function selectAudioOutputDeviceIpc(deviceName: string | null): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke<void>('select_audio_output_device', { deviceName });
+}
+
+// --- R3 X10 / X11 / X12 / X13 ---
+
+export async function getCommentsIpc(
+  providerId: string,
+  contentType: 'track' | 'album' | 'playlist' | 'program',
+  contentId: string,
+  sort: 'recommended' | 'hot' | 'time' = 'recommended',
+  cursor?: string | null,
+): Promise<CommentPageDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<CommentPageDto>('get_comments', {
+    providerId,
+    contentType,
+    contentId,
+    sort,
+    cursor: cursor ?? null,
+  });
+}
+
+export async function likeCommentIpc(
+  providerId: string,
+  contentType: 'track' | 'album' | 'playlist' | 'program',
+  contentId: string,
+  commentId: string,
+  liked: boolean,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return liked;
+  return invoke<boolean>('like_comment', { providerId, contentType, contentId, commentId, liked });
+}
+
+export async function sendCommentIpc(
+  providerId: string,
+  contentType: 'track' | 'album' | 'playlist' | 'program',
+  contentId: string,
+  content: string,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('send_comment', { providerId, contentType, contentId, content });
+}
+
+export async function getPrivateConversationsIpc(
+  providerId: string,
+  offset = 0,
+  limit = 30,
+): Promise<PrivateConversationDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<PrivateConversationDto[]>('get_private_conversations', { providerId, offset, limit });
+}
+
+export async function getPrivateMessagesIpc(
+  providerId: string,
+  userId: string,
+  limit = 30,
+): Promise<PrivateMessageDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<PrivateMessageDto[]>('get_private_messages', { providerId, userId, limit });
+}
+
+export async function sendPrivateTextIpc(
+  providerId: string,
+  userId: string,
+  text: string,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('send_private_text', { providerId, userId, text });
+}
+
+export async function listCloudSongsIpc(
+  providerId: string,
+  offset = 0,
+  limit = 30,
+): Promise<CloudPageDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<CloudPageDto>('list_cloud_songs', { providerId, offset, limit });
+}
+
+export async function deleteCloudSongIpc(providerId: string, songId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('delete_cloud_song', { providerId, songId });
+}
+
+export async function getSecuritySummaryIpc(
+  providerId: string,
+): Promise<AccountSecuritySummaryDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<AccountSecuritySummaryDto>('get_security_summary', { providerId });
+}
+
+export async function getAccountDevicesIpc(providerId: string): Promise<AccountDeviceDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<AccountDeviceDto[]>('get_account_devices', { providerId });
 }

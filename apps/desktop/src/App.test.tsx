@@ -56,6 +56,32 @@ vi.mock('./api/bridge', async (importOriginal) => ({
   previewMeisourceFileIpc: vi.fn(),
   chooseMusicPathIpc: vi.fn(),
   logoutSourceAccountIpc: vi.fn(),
+  getCommentsIpc: vi.fn(async () => ({ comments: [], hasMore: false, totalCount: 0 })),
+  likeCommentIpc: vi.fn(async (_p, _t, _id, _cid, liked) => liked),
+  sendCommentIpc: vi.fn(async () => true),
+  getPrivateConversationsIpc: vi.fn(async () => []),
+  getPrivateMessagesIpc: vi.fn(async () => []),
+  sendPrivateTextIpc: vi.fn(async () => true),
+  listCloudSongsIpc: vi.fn(async () => ({
+    songs: [],
+    count: 0,
+    usedSize: 0,
+    maxSize: 1024 * 1024 * 1024,
+    hasMore: false,
+    nextOffset: 0,
+  })),
+  deleteCloudSongIpc: vi.fn(async () => true),
+  getSecuritySummaryIpc: vi.fn(async () => ({
+    phoneMasked: '138****0000',
+    phoneBound: true,
+    protectionEnabled: true,
+    deviceCount: 1,
+    bindings: [{ bindingType: 1, bound: true, displayName: '手机' }],
+    errors: [],
+  })),
+  getAccountDevicesIpc: vi.fn(async () => [
+    { key: 'dev-1', name: 'Linux Desktop', region: 'CN', lastActiveTime: 1700000000000, current: true, os: 'Linux' },
+  ]),
 }));
 
 const track: bridge.TrackDto = {
@@ -440,5 +466,71 @@ describe('MeiloX-Linux Desktop Shell (MeloXDesktop V10)', () => {
     fireEvent.click(screen.getByRole('button', { name: '切换播放队列侧栏' }));
     fireEvent.click(screen.getByRole('button', { name: '清除' }));
     await waitFor(() => expect(bridge.clearQueueIpc).toHaveBeenCalled());
+  });
+
+  it('renders R3 cloud songs with quota, private messages, and read-only security center restrictions', async () => {
+    vi.mocked(bridge.fetchBootstrapState).mockResolvedValue({
+      ...boot,
+      sessions: [{
+        packageId: 'org.meilox.source.netease',
+        providerId: 'netease',
+        status: 'authenticated',
+        account: { accountId: '999', displayName: '乐迷甲' },
+        sessionEpoch: 2,
+        sourceRevision: 1,
+        vaultMode: 'private_key_file',
+      }],
+    });
+    vi.mocked(bridge.listCloudSongsIpc).mockResolvedValue({
+      songs: [{
+        id: 'cloud-1',
+        name: '云盘演示曲',
+        artist: '独立音乐人',
+        album: '云端专辑',
+        durationMs: 205_000,
+        fileSize: 8 * 1024 * 1024,
+        bitrate: 320,
+        addTime: 1700000000000,
+      }],
+      count: 1,
+      usedSize: 8 * 1024 * 1024,
+      maxSize: 5 * 1024 * 1024 * 1024,
+      hasMore: false,
+      nextOffset: 1,
+    });
+    vi.mocked(bridge.getPrivateConversationsIpc).mockResolvedValue([{
+      id: 'conv-1',
+      peerId: 'u-1',
+      peerName: '好友乙',
+      lastMessageTime: 1700000000000,
+      summary: '分享一首歌',
+      unreadCount: 1,
+      isOfficialGroup: false,
+    }]);
+    vi.mocked(bridge.getPrivateMessagesIpc).mockResolvedValue([{
+      id: 'm-1',
+      fromId: 'u-1',
+      fromName: '好友乙',
+      time: 1700000000000,
+      text: '你好，推荐听听这张专辑',
+    }]);
+
+    render(<App />);
+    await screen.findByText('本地曲库');
+
+    fireEvent.click(screen.getByRole('button', { name: '账户：乐迷甲' }));
+    fireEvent.click(screen.getByRole('button', { name: '音乐云盘' }));
+    expect(await screen.findByText('云盘演示曲')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '账户：乐迷甲' }));
+    fireEvent.click(screen.getByRole('button', { name: '私信' }));
+    expect(await screen.findAllByText('好友乙')).not.toHaveLength(0);
+    expect(await screen.findByText('你好，推荐听听这张专辑')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '账户：乐迷甲' }));
+    fireEvent.click(screen.getByRole('button', { name: '账户设置' }));
+    expect(await screen.findByText('138****0000')).toBeInTheDocument();
+    expect(screen.getByText(/Linux Desktop/)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Linux 平台受限操作与替代入口说明' })).toBeInTheDocument();
   });
 });

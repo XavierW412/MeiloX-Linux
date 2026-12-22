@@ -8,6 +8,7 @@
 mod auth;
 mod discovery;
 mod library;
+mod social;
 mod web_auth;
 
 use std::collections::BTreeMap;
@@ -984,6 +985,17 @@ fn main() {
             discovery::set_podcast_subscribed,
             discovery::get_track_qualities,
             discovery::get_alternate_versions,
+            social::get_comments,
+            social::like_comment,
+            social::send_comment,
+            social::get_private_conversations,
+            social::get_private_messages,
+            social::send_private_text,
+            social::list_cloud_songs,
+            social::delete_cloud_song,
+            social::get_together_status,
+            social::get_security_summary,
+            social::get_account_devices,
             get_playback_state,
             scan_local_music,
             list_local_tracks,

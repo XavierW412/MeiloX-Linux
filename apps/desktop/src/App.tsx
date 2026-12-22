@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ChevronLeft, Cloud, Download, Moon, Plug, Sun } from 'lucide-react';
+import { ChevronLeft, Download, Moon, Plug, Sun } from 'lucide-react';
 import { AccountModal } from './features/account/AccountModal';
 import { LoginModal } from './features/account/LoginModal';
 import {
@@ -29,6 +29,11 @@ import {
 } from './features/podcasts/RecentAndPodcastViews';
 import { SearchView } from './features/search/SearchView';
 import { SettingsView } from './features/settings/SettingsView';
+import {
+  CloudView,
+  MessagesView,
+  SecurityCenterView,
+} from './features/social/CloudAndSocialViews';
 import { SourcesMarketplaceView } from './features/sources/SourcesMarketplaceView';
 import { usePlayerStore } from './stores/usePlayerStore';
 
@@ -46,6 +51,8 @@ const ROUTE_TITLES: Record<string, string> = {
   downloads: '下载',
   cloud: '云盘',
   recent: '最近播放',
+  messages: '私信',
+  security: '账户安全',
   sources: '音源插件',
   settings: '设置',
 };
@@ -226,20 +233,20 @@ export function App() {
             <SourcesMarketplaceView />
           ) : route === 'settings' ? (
             <SettingsView />
-          ) : route === 'cloud' || route === 'downloads' ? (
+          ) : route === 'cloud' ? (
+            <CloudView />
+          ) : route === 'messages' ? (
+            <MessagesView />
+          ) : route === 'security' ? (
+            <SecurityCenterView />
+          ) : route === 'downloads' ? (
             <section className="flex flex-col items-start gap-2.5 rounded-[14px] bg-[var(--mx-group-fill)] p-6">
               <div className="flex items-center gap-2 text-[16px] font-semibold">
-                {route === 'cloud' ? (
-                  <Cloud size={18} className="text-[var(--mx-accent)]" />
-                ) : (
-                  <Download size={18} className="text-[var(--mx-accent)]" />
-                )}
-                {route === 'cloud' ? '音乐云盘' : '离线下载管理'}
+                <Download size={18} className="text-[var(--mx-accent)]" />
+                离线下载与缓存策略
               </div>
               <p className="text-[13.5px] text-[var(--mx-muted)]">
-                {route === 'cloud'
-                  ? '音乐云盘（cloud.cloudSongs / 上传与删除）属于 R3 X11 阶段交付项，当前保持严格只读边界，不提供未验证写入。'
-                  : '受版权策略限制的 NO_STORE 音轨不会落盘；允许缓存/下载的资源管理属于 R3 X11 阶段交付项。'}
+                遵循音源版权与存储边界：网易云音乐标记为 NO_STORE 的受保护音频流仅在纯内存流式解码播放，绝不写入本地磁盘或提供离线导出；仅对本地曲库或音源显式允许缓存的资源保留管理入口。
               </p>
             </section>
           ) : (

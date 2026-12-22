@@ -44,6 +44,8 @@ export type NavRoute =
   | 'downloads'
   | 'cloud'
   | 'recent'
+  | 'messages'
+  | 'security'
   | 'sources'
   | 'settings';
 

@@ -7,6 +7,7 @@ pub mod playback;
 pub mod qr_encode;
 pub mod qr_login;
 pub mod session;
+pub mod social;
 pub mod web_auth;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,6 +64,11 @@ pub use session::{
     CandidateSessionInput, LEGACY_SESSION_CONFIG_KEYS, SESSION_STORAGE_NAMESPACE,
     StartupRecheckOutcome, parse_account_summary, strip_legacy_session_keys,
     verify_candidate_account_lockfree,
+};
+pub use social::{
+    ScopedFileHandleStore, parse_account_devices, parse_cloud_page, parse_comment_page,
+    parse_private_conversations, parse_private_messages, parse_security_summary,
+    parse_together_room,
 };
 pub use web_auth::{
     WebAuthScope, filter_whitelisted_cookies, is_navigation_url_allowed, validate_web_auth_effect,

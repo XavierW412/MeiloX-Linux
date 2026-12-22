@@ -899,6 +899,132 @@ pub struct AudioOutputDeviceInfo {
     pub is_default: bool,
 }
 
+// --- R3 X10 Social (Comments / Messages / Wiki) ---
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentRowDto {
+    pub comment_id: String,
+    pub user_id: String,
+    pub nickname: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+    pub content: String,
+    pub time: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_str: Option<String>,
+    pub liked: bool,
+    pub liked_count: u64,
+    pub reply_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentPageDto {
+    pub comments: Vec<CommentRowDto>,
+    pub has_more: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    pub total_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivateConversationDto {
+    pub id: String,
+    pub peer_id: String,
+    pub peer_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_avatar: Option<String>,
+    pub last_message_time: i64,
+    pub summary: String,
+    pub unread_count: u64,
+    pub is_official_group: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivateMessageDto {
+    pub id: String,
+    pub from_id: String,
+    pub from_name: String,
+    pub time: i64,
+    pub text: String,
+}
+
+// --- R3 X11 Cloud Disk ---
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSongDto {
+    pub id: String,
+    pub name: String,
+    pub artist: String,
+    pub album: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_url: Option<String>,
+    pub duration_ms: u64,
+    pub file_size: u64,
+    pub bitrate: u64,
+    pub add_time: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudPageDto {
+    pub songs: Vec<CloudSongDto>,
+    pub count: u64,
+    pub used_size: u64,
+    pub max_size: u64,
+    pub has_more: bool,
+    pub next_offset: u32,
+}
+
+// --- R3 X12 Together & X13 Security ---
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TogetherRoomDto {
+    pub id: String,
+    pub creator_id: String,
+    pub member_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountBindingDto {
+    pub binding_type: i64,
+    pub bound: bool,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountDeviceDto {
+    pub key: String,
+    pub name: String,
+    pub region: String,
+    pub last_active_time: i64,
+    pub current: bool,
+    pub os: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSecuritySummaryDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_masked: Option<String>,
+    pub phone_bound: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protection_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_count: Option<u64>,
+    #[serde(default)]
+    pub bindings: Vec<AccountBindingDto>,
+    #[serde(default)]
+    pub errors: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

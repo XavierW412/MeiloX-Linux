@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Heart,
   ListPlus,
+  MessageSquare,
   MoreHorizontal,
   Music2,
   Pencil,
@@ -30,6 +31,7 @@ import {
   type UiTrack,
   usePlayerStore,
 } from '../../stores/usePlayerStore';
+import { CommentsModal } from '../social/CloudAndSocialViews';
 
 function formatDuration(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
@@ -62,6 +64,7 @@ export function PlaylistDetailView({ entry }: { entry: DetailStackEntry }) {
   const [editTitle, setEditTitle] = useState('');
   const [editDesc, setEditDesc] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
   const [mutating, setMutating] = useState(false);
   const [loadedMap, setLoadedMap] = useState<Map<number, UiTrack | null>>(new Map());
   const [unavailableSet, setUnavailableSet] = useState<Set<number>>(new Set());
@@ -407,12 +410,30 @@ export function PlaylistDetailView({ entry }: { entry: DetailStackEntry }) {
             )}
             <button
               type="button"
+              aria-label="查看歌单评论"
+              onClick={() => setCommentsOpen(true)}
+              className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-[var(--mx-group-fill)] text-[var(--mx-muted)] hover:text-[var(--mx-text)]"
+            >
+              <MessageSquare size={15} />
+            </button>
+            <button
+              type="button"
               aria-label="更多歌单操作"
               className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-[var(--mx-group-fill)] text-[var(--mx-muted)] hover:text-[var(--mx-text)]"
             >
               <MoreHorizontal size={16} />
             </button>
           </div>
+
+          {commentsOpen && (
+            <CommentsModal
+              providerId={detail.playlist.providerId}
+              contentType="playlist"
+              contentId={detail.playlist.playlistId}
+              title={detail.playlist.title}
+              onClose={() => setCommentsOpen(false)}
+            />
+          )}
 
           {editing && (
             <div className="mt-3 flex max-w-[420px] flex-col gap-2 rounded-[12px] bg-[var(--mx-group-fill)] p-3">
