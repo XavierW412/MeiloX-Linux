@@ -25,5 +25,8 @@ describe('MeiloX-Linux Desktop Shell', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
     expect(screen.getByText('10 段参量均衡器 (Rust Biquad DSP)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '音源插件' }));
+    expect(screen.getByText('MeiloX 官方插件市场 (MeiloX-Source-Registry)')).toBeInTheDocument();
   });
 });

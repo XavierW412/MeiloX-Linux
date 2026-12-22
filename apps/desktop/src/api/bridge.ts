@@ -91,6 +91,20 @@ export interface BootstrapPayloadDto {
   installedSources: InstalledSourceSummaryDto[];
 }
 
+export interface RegistrySourceEntryDto {
+  packageId: string;
+  providerId: string;
+  name: string;
+  repository: string;
+  packagePath: string;
+  apiVersion: number;
+}
+
+export interface RegistryIndexDto {
+  schemaVersion: number;
+  sources: RegistrySourceEntryDto[];
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -167,4 +181,55 @@ export async function subscribePlaybackState(
   return listen<PlaybackEngineStateDto>('playback-state-changed', (event) => {
     handler(event.payload);
   });
+}
+
+export async function fetchRegistryIndexIpc(): Promise<RegistryIndexDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<RegistryIndexDto>('fetch_registry_index');
+}
+
+export async function installRegistrySourceIpc(
+  entry: RegistrySourceEntryDto,
+): Promise<InstalledSourceSummaryDto[] | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<InstalledSourceSummaryDto[]>('install_registry_source', { entry });
+}
+
+export async function installMeisourceFileIpc(
+  path: string,
+): Promise<InstalledSourceSummaryDto[] | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<InstalledSourceSummaryDto[]>('install_meisource_file', { path });
+}
+
+export async function toggleSourceEnabledIpc(
+  packageId: string,
+  enabled: boolean,
+): Promise<InstalledSourceSummaryDto[] | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<InstalledSourceSummaryDto[]>('toggle_source_enabled', { packageId, enabled });
+}
+
+export async function removeSourceIpc(
+  packageId: string,
+): Promise<InstalledSourceSummaryDto[] | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<InstalledSourceSummaryDto[]>('remove_source', { packageId });
+}
+
+export async function searchSourceIpc(
+  providerId: string,
+  query: string,
+): Promise<TrackDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<TrackDto[]>('search_source', { providerId, query });
+}
+
+export async function openPluginWebAuthIpc(
+  packageId: string,
+  url: string,
+  title: string,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('open_plugin_web_auth', { packageId, url, title });
 }

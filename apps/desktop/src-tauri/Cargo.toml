@@ -12,9 +12,11 @@ meilox-audio.workspace = true
 meilox-core.workspace = true
 meilox-model.workspace = true
 meilox-platform.workspace = true
+meilox-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
+url.workspace = true
 
 [lints]
 workspace = true

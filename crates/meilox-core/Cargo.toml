@@ -12,6 +12,7 @@ meilox-model.workspace = true
 meilox-platform.workspace = true
 meilox-plugin.workspace = true
 meilox-storage.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

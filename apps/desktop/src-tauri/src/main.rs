@@ -1,5 +1,6 @@
 //! Thin Tauri v2 desktop adapter bridging `meilox-core` to the Liquid Glass UI,
-//! custom `meilox-art://` streaming protocol, and Linux MPRIS2 D-Bus.
+//! custom `meilox-art://` streaming protocol, isolated `web.auth` WebView windows,
+//! and Linux MPRIS2 D-Bus.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(clippy::needless_pass_by_value)]
@@ -14,9 +15,11 @@ use meilox_audio::{EqualizerState, PlaybackEngineState};
 use meilox_core::AppFacade;
 use meilox_model::{InstalledSourceSummary, LyricsDocument, Track};
 use meilox_platform::{MprisCommand, PlatformEnvironment};
+use meilox_plugin::{RegistryIndex, RegistrySourceEntry};
 use serde::Serialize;
 use tauri::http::{Response, StatusCode, header};
-use tauri::{Emitter, State};
+use tauri::{AppHandle, Emitter, State, WebviewUrl, WebviewWindowBuilder};
+use url::Url;
 
 struct DesktopState {
     facade: Arc<Mutex<AppFacade>>,
@@ -151,6 +154,103 @@ fn get_track_lyrics(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn fetch_registry_index(state: State<'_, DesktopState>) -> Result<RegistryIndex, String> {
+    let guard = state.facade.lock().map_err(|e| e.to_string())?;
+    Ok(guard.fetch_registry())
+}
+
+#[tauri::command]
+fn install_registry_source(
+    entry: RegistrySourceEntry,
+    state: State<'_, DesktopState>,
+) -> Result<Vec<InstalledSourceSummary>, String> {
+    let guard = state.facade.lock().map_err(|e| e.to_string())?;
+    guard
+        .install_registry_source(&entry)
+        .map_err(|e| e.to_string())?;
+    guard.list_installed_sources().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn install_meisource_file(
+    path: String,
+    state: State<'_, DesktopState>,
+) -> Result<Vec<InstalledSourceSummary>, String> {
+    let guard = state.facade.lock().map_err(|e| e.to_string())?;
+    guard
+        .inspect_and_register_plugin(&PathBuf::from(path))
+        .map_err(|e| e.to_string())?;
+    guard.list_installed_sources().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn toggle_source_enabled(
+    package_id: String,
+    enabled: bool,
+    state: State<'_, DesktopState>,
+) -> Result<Vec<InstalledSourceSummary>, String> {
+    let guard = state.facade.lock().map_err(|e| e.to_string())?;
+    guard
+        .toggle_source_enabled(&package_id, enabled)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_source(
+    package_id: String,
+    state: State<'_, DesktopState>,
+) -> Result<Vec<InstalledSourceSummary>, String> {
+    let guard = state.facade.lock().map_err(|e| e.to_string())?;
+    guard.remove_source(&package_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn search_source(
+    provider_id: String,
+    query: String,
+    state: State<'_, DesktopState>,
+) -> Result<Vec<Track>, String> {
+    let guard = state.facade.lock().map_err(|e| e.to_string())?;
+    guard
+        .search_source(&provider_id, &query, 0, 30)
+        .map_err(|e| e.to_string())
+}
+
+/// Opens a source-isolated WebView login window (`web.auth`) with a dedicated data directory.
+#[tauri::command]
+fn open_plugin_web_auth(
+    app: AppHandle,
+    package_id: String,
+    url: String,
+    title: String,
+    state: State<'_, DesktopState>,
+) -> Result<(), String> {
+    let parsed = Url::parse(&url).map_err(|e| e.to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("web.auth requires HTTPS URL".to_owned());
+    }
+    let profile_dir = {
+        let guard = state.facade.lock().map_err(|e| e.to_string())?;
+        guard.data_dir().join("web-profiles").join(&package_id)
+    };
+    fs::create_dir_all(&profile_dir).map_err(|e| e.to_string())?;
+
+    let safe_label: String = package_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let label = format!("auth-{safe_label}");
+
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::External(parsed))
+        .title(title)
+        .inner_size(920.0, 700.0)
+        .data_directory(profile_dir)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn apply_mpris_command(facade: &mut AppFacade, cmd: MprisCommand) {
     match cmd {
         MprisCommand::Play => {
@@ -277,7 +377,14 @@ fn main() {
             toggle_shuffle,
             cycle_repeat_mode,
             set_equalizer,
-            get_track_lyrics
+            get_track_lyrics,
+            fetch_registry_index,
+            install_registry_source,
+            install_meisource_file,
+            toggle_source_enabled,
+            remove_source,
+            search_source,
+            open_plugin_web_auth
         ])
         .run(tauri::generate_context!())
         .expect("error while running MeiloX-Linux desktop shell");

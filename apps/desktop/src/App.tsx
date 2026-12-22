@@ -1,10 +1,12 @@
-import { useEffect } from 'react';
-import { Moon, Play, Plug, Sliders, Sparkles, Sun } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Moon, Play, Plug, Search, Sliders, Sparkles, Sun } from 'lucide-react';
+import { searchSourceIpc } from './api/bridge';
 import { LocalMusicView } from './features/local/LocalMusicView';
 import { GlassSidebar } from './features/navigation/GlassSidebar';
 import { FullscreenPlayer } from './features/player/FullscreenPlayer';
 import { MiniPlayerCapsule } from './features/player/MiniPlayerCapsule';
-import { usePlayerStore } from './stores/usePlayerStore';
+import { SourcesMarketplaceView } from './features/sources/SourcesMarketplaceView';
+import { dtoToUiTrack, type UiTrack, usePlayerStore } from './stores/usePlayerStore';
 
 const EQ_LABELS = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
 
@@ -14,7 +16,9 @@ export function App() {
     darkMode,
     reduceTransparency,
     activeSource,
+    searchQuery,
     platformSummary,
+    installedSources,
     tracks,
     currentIndex,
     equalizer,
@@ -22,6 +26,7 @@ export function App() {
     toggleDarkMode,
     toggleReduceTransparency,
     setActiveSource,
+    playTrackList,
     selectTrack,
     setFullscreenOpen,
     setEqualizer,
@@ -29,6 +34,24 @@ export function App() {
     nextTrack,
     prevTrack,
   } = usePlayerStore();
+
+  const [searchResults, setSearchResults] = useState<UiTrack[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSearchResults([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setSearching(true);
+      void searchSourceIpc(activeSource, trimmed)
+        .then((dtos) => setSearchResults(dtos.map(dtoToUiTrack)))
+        .finally(() => setSearching(false));
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [searchQuery, activeSource]);
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;
@@ -101,9 +124,13 @@ export function App() {
               className="bg-transparent font-medium outline-none"
             >
               <option value="local">本地曲库 (Built-in)</option>
-              <option value="netease">网易云音乐 (.meisource)</option>
-              <option value="qqmusic">QQ 音乐 (.meisource)</option>
-              <option value="kugou">酷狗概念版 (.meisource)</option>
+              {installedSources
+                .filter((s) => s.enabled)
+                .map((s) => (
+                  <option key={s.packageId} value={s.providerId}>
+                    {s.name} (.meisource)
+                  </option>
+                ))}
             </select>
             <button
               type="button"
@@ -116,7 +143,41 @@ export function App() {
           </div>
         </header>
 
-        {route === 'local' ? (
+        {searchQuery.trim() ? (
+          <section className="glass-surface overflow-hidden rounded-[20px]">
+            <div className="flex items-center gap-2 border-b border-black/5 px-5 py-3.5 text-[14px] font-semibold dark:border-white/10">
+              <Search size={15} className="text-[var(--mx-accent)]" />
+              搜索 “{searchQuery.trim()}” · 音源：{activeSource}
+              {searching && <span className="text-[12px] opacity-60">（查询中…）</span>}
+            </div>
+            {searchResults.length === 0 ? (
+              <div className="px-5 py-10 text-center text-[13.5px] text-[var(--mx-text-muted)]">
+                {searching ? '正在通过 QuickJS 沙箱检索音源…' : '未找到匹配曲目，可切换右上角音源或在插件市场安装在线源。'}
+              </div>
+            ) : (
+              searchResults.map((track, idx) => (
+                <button
+                  key={track.id}
+                  type="button"
+                  onClick={() => playTrackList(searchResults, idx)}
+                  className="flex w-full items-center justify-between px-5 py-3 text-left transition hover:bg-[var(--mx-pill-hover)]"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-[14px] font-semibold">{track.title}</div>
+                    <div className="truncate text-[12px] text-[var(--mx-text-muted)]">
+                      {track.artist} · {track.album}
+                    </div>
+                  </div>
+                  <span className="rounded-full bg-[var(--mx-pill-hover)] px-2.5 py-0.5 text-[11px]">
+                    {track.providerId}
+                  </span>
+                </button>
+              ))
+            )}
+          </section>
+        ) : route === 'sources' ? (
+          <SourcesMarketplaceView />
+        ) : route === 'local' ? (
           <LocalMusicView />
         ) : route === 'settings' ? (
           <div className="flex max-w-[740px] flex-col gap-5">

@@ -53,6 +53,16 @@ symphonia = { version = "0.5", features = ["all"] }
 cpal = "0.15"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
+rquickjs = { version = "0.9", features = ["loader"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json", "gzip"] }
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+ecb = { version = "0.1", features = ["alloc"] }
+aes-gcm = "0.10"
+md-5 = "0.10"
+num-bigint = "0.4"
+base64 = "0.22"
+rand = "0.8"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
