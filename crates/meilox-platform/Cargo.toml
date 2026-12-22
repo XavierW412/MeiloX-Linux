@@ -1,0 +1,12 @@
+[package]
+name = "meilox-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+meilox-model.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "meilox-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+meilox-audio.workspace = true
+meilox-local.workspace = true
+meilox-lyrics.workspace = true
+meilox-model.workspace = true
+meilox-platform.workspace = true
+meilox-plugin.workspace = true
+meilox-storage.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
