@@ -233,3 +233,8 @@ export async function openPluginWebAuthIpc(
   if (!isTauriRuntime()) return;
   await invoke('open_plugin_web_auth', { packageId, url, title });
 }
+
+export async function toggleDesktopLyricsIpc(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('toggle_desktop_lyrics');
+}

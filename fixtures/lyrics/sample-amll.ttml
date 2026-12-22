@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+  <head>
+    <metadata>
+      <ttm:agent type="person" xml:id="v1" />
+      <ttm:agent type="person" xml:id="v2" />
+    </metadata>
+  </head>
+  <body>
+    <div begin="00:00:12.000" end="00:01:30.000">
+      <p begin="00:00:12.000" end="00:00:25.000" ttm:agent="v1">
+        <span begin="00:00:12.000" end="00:00:14.500">風 </span>
+        <span begin="00:00:14.500" end="00:00:18.000">原初の</span>
+        <span begin="00:00:18.000" end="00:00:23.000">どよめき</span>
+        <span ttm:role="x-translation">风 发出最原始的响声</span>
+        <span ttm:role="x-roman">ka ze ge n sho no do yo me ki</span>
+      </p>
+      <p begin="00:00:26.000" end="00:00:40.000" ttm:agent="v2">
+        <span begin="00:00:26.000" end="00:00:30.000">遥か</span>
+        <span begin="00:00:30.000" end="00:00:34.500">ティル</span>
+        <span begin="00:00:34.500" end="00:00:40.000">ナノーグ</span>
+        <span ttm:role="x-translation">遥远的梦幻岛</span>
+        <span ttm:role="x-roman">ha ru ka ti ru na no o gu</span>
+        <span ttm:role="x-bg" begin="00:00:35.000" end="00:00:39.500">
+          <span begin="00:00:35.000" end="00:00:39.500">(ah...)</span>
+        </span>
+      </p>
+    </div>
+  </body>
+</tt>

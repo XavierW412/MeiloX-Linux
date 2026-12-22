@@ -10,6 +10,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { DynamicMeshCanvas } from '../../design-system/DynamicMeshCanvas';
+import { KaraokeLyricsView } from '../lyrics/KaraokeLyricsView';
 import { usePlayerStore } from '../../stores/usePlayerStore';
 
 function formatTime(ms: number): string {
@@ -35,16 +36,11 @@ export function FullscreenPlayer() {
     prevTrack,
     seek,
     setVolume,
+    setLyrics,
   } = usePlayerStore();
 
   const track = tracks[currentIndex];
   if (!fullscreenOpen || !track) return null;
-
-  const adjustedPos = positionMs + lyrics.offsetMs;
-  const activeIdx = lyrics.lines.reduce(
-    (acc, line, idx) => (adjustedPos >= line.startMs ? idx : acc),
-    0,
-  );
 
   return (
     <div
@@ -162,36 +158,14 @@ export function FullscreenPlayer() {
           </div>
         </div>
 
-        <div className="flex max-h-[72vh] flex-col gap-6 overflow-y-auto py-8 pr-2">
-          {lyrics.lines.map((line, idx) => {
-            const distance = Math.abs(idx - activeIdx);
-            const active = idx === activeIdx;
-            const blurPx = active ? 0 : Math.min(3.5, distance * 1.15);
-            return (
-              <button
-                key={`${line.startMs}-${idx}`}
-                type="button"
-                onClick={() => seek(line.startMs)}
-                className="spring-smooth text-left"
-                style={{
-                  opacity: active ? 1 : Math.max(0.28, 0.72 - distance * 0.16),
-                  filter: `blur(${blurPx}px)`,
-                  transform: active ? 'scale(1.02)' : 'scale(0.98)',
-                }}
-              >
-                <div className="text-[28px] font-bold leading-snug tracking-tight">{line.text}</div>
-                {line.translation && (
-                  <div className="mt-1 text-[16px] font-medium text-white/80">
-                    {line.translation}
-                  </div>
-                )}
-                {line.romanization && (
-                  <div className="mt-0.5 text-[13px] text-white/55">{line.romanization}</div>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <KaraokeLyricsView
+          lyrics={lyrics}
+          positionMs={positionMs}
+          onSeek={seek}
+          onAdjustOffset={(delta) =>
+            setLyrics({ ...lyrics, offsetMs: lyrics.offsetMs + delta })
+          }
+        />
       </div>
     </div>
   );

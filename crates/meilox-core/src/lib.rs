@@ -387,8 +387,8 @@ impl AppFacade {
             && let Some(sidecar) = meilox_local::find_sidecar_lyrics(Path::new(local_path))
         {
             let doc = match sidecar {
-                SidecarLyrics::Lrc(raw) => meilox_lyrics::parse_lrc(&raw, None, "local-sidecar"),
-                SidecarLyrics::Ttml(raw) => meilox_lyrics::parse_lrc(&raw, None, "local-ttml"),
+                SidecarLyrics::Lrc(raw) => meilox_lyrics::parse_auto(&raw, None, "local-sidecar"),
+                SidecarLyrics::Ttml(raw) => meilox_lyrics::parse_ttml(&raw, "local-ttml"),
             };
             self.storage
                 .save_cached_lyrics(&track.provider_id, &track.track_id, &doc)?;
@@ -412,7 +412,7 @@ impl AppFacade {
             && let Some(text) = out.result.get("text").and_then(Value::as_str)
         {
             let trans = out.result.get("translation").and_then(Value::as_str);
-            let doc = meilox_lyrics::parse_lrc(text, trans, &summary.name);
+            let doc = meilox_lyrics::parse_auto(text, trans, &summary.name);
             self.storage
                 .save_cached_lyrics(&track.provider_id, &track.track_id, &doc)?;
             return Ok(Some(doc));

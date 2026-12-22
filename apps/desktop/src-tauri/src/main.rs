@@ -18,7 +18,7 @@ use meilox_platform::{MprisCommand, PlatformEnvironment};
 use meilox_plugin::{RegistryIndex, RegistrySourceEntry};
 use serde::Serialize;
 use tauri::http::{Response, StatusCode, header};
-use tauri::{AppHandle, Emitter, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
 struct DesktopState {
@@ -251,6 +251,30 @@ fn open_plugin_web_auth(
     Ok(())
 }
 
+/// Toggles the transparent, frameless, always-on-top Desktop Floating Lyrics window.
+#[tauri::command]
+fn toggle_desktop_lyrics(app: AppHandle) -> Result<bool, String> {
+    if let Some(existing) = app.get_webview_window("desktop-lyrics") {
+        let _ = existing.close();
+        return Ok(false);
+    }
+    WebviewWindowBuilder::new(
+        &app,
+        "desktop-lyrics",
+        WebviewUrl::App("index.html#desktop-lyrics".into()),
+    )
+    .title("MeiloX Lyrics")
+    .inner_size(760.0, 132.0)
+    .resizable(true)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .build()
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 fn apply_mpris_command(facade: &mut AppFacade, cmd: MprisCommand) {
     match cmd {
         MprisCommand::Play => {
@@ -384,7 +408,8 @@ fn main() {
             toggle_source_enabled,
             remove_source,
             search_source,
-            open_plugin_web_auth
+            open_plugin_web_auth,
+            toggle_desktop_lyrics
         ])
         .run(tauri::generate_context!())
         .expect("error while running MeiloX-Linux desktop shell");

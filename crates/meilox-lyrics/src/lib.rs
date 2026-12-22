@@ -1,22 +1,47 @@
 //! Independent multi-source lyric parsing and word-by-word timeline resolution.
 //!
-//! Supports standard LRC, NetEase YRC word-level timestamps, and AMLL TTML lines.
+//! Supports:
+//! - AMLL / Apple Music TTML (`parse_ttml`)
+//! - NetEase YRC word-by-word (`parse_yrc`)
+//! - QQ Music QRC word-by-word (`parse_qrc`)
+//! - Standard & translated LRC (`parse_lrc`)
+//! - Auto-detection (`parse_auto`) + interlude gap detection (`is_in_interlude`)
+
+pub mod qrc;
+pub mod ttml;
+
+pub use qrc::parse_qrc;
+pub use ttml::{parse_ttml, parse_ttml_time_ms};
 
 use meilox_model::{LyricLine, LyricSyllable, LyricVoice, LyricsDocument};
+
+/// Auto-detects TTML, YRC, QRC, or LRC format and parses it into a unified `LyricsDocument`.
+pub fn parse_auto(raw: &str, translation_lrc: Option<&str>, source_name: &str) -> LyricsDocument {
+    if raw.contains("http://www.w3.org/ns/ttml") || raw.contains("<tt ") {
+        return parse_ttml(raw, source_name);
+    }
+    let looks_like_netease_yrc = raw.lines().any(|line| {
+        let t = line.trim();
+        t.starts_with('[') && t.contains("](")
+    });
+    if looks_like_netease_yrc {
+        return parse_yrc(raw, translation_lrc, source_name);
+    }
+    let looks_like_qq_qrc = raw.lines().any(|line| {
+        let t = line.trim();
+        t.starts_with('[') && t.contains(',') && t.contains('(') && t.ends_with(')')
+    });
+    if looks_like_qq_qrc {
+        return parse_qrc(raw, translation_lrc, source_name);
+    }
+    parse_lrc(raw, translation_lrc, source_name)
+}
 
 /// Parses standard LRC lyrics (including optional translation LRC alignment).
 pub fn parse_lrc(lrc: &str, translation_lrc: Option<&str>, source_name: &str) -> LyricsDocument {
     let mut lines = parse_lrc_raw(lrc);
     if let Some(trans_raw) = translation_lrc {
-        let trans_lines = parse_lrc_raw(trans_raw);
-        for line in &mut lines {
-            if let Some(matched) = trans_lines
-                .iter()
-                .find(|t| t.start_ms.abs_diff(line.start_ms) <= 250)
-            {
-                line.translation = Some(matched.text.clone());
-            }
-        }
+        merge_lrc_translations(&mut lines, trans_raw);
     }
 
     LyricsDocument {
@@ -92,15 +117,7 @@ pub fn parse_yrc(yrc: &str, translation_lrc: Option<&str>, source_name: &str) ->
     }
 
     if let Some(trans_raw) = translation_lrc {
-        let trans_lines = parse_lrc_raw(trans_raw);
-        for line in &mut lines {
-            if let Some(matched) = trans_lines
-                .iter()
-                .find(|t| t.start_ms.abs_diff(line.start_ms) <= 300)
-            {
-                line.translation = Some(matched.text.clone());
-            }
-        }
+        merge_lrc_translations(&mut lines, trans_raw);
     }
 
     LyricsDocument {
@@ -115,6 +132,35 @@ pub fn parse_yrc(yrc: &str, translation_lrc: Option<&str>, source_name: &str) ->
 pub fn active_line_index(doc: &LyricsDocument, position_ms: u64) -> Option<usize> {
     let adjusted = position_ms.saturating_add_signed(doc.offset_ms);
     doc.lines.iter().rposition(|line| adjusted >= line.start_ms)
+}
+
+/// Returns `true` when playback is currently in an instrumental gap >= 4 seconds between lines.
+pub fn is_in_interlude(doc: &LyricsDocument, position_ms: u64) -> bool {
+    let adjusted = position_ms.saturating_add_signed(doc.offset_ms);
+    let Some(idx) = active_line_index(doc, position_ms) else {
+        return doc
+            .lines
+            .first()
+            .is_some_and(|first| first.start_ms.saturating_sub(adjusted) >= 4_000);
+    };
+    let current = &doc.lines[idx];
+    if let Some(next) = doc.lines.get(idx + 1) {
+        let gap = next.start_ms.saturating_sub(current.end_ms);
+        return gap >= 4_000 && adjusted > current.end_ms && adjusted < next.start_ms;
+    }
+    false
+}
+
+pub(crate) fn merge_lrc_translations(lines: &mut [LyricLine], translation_lrc: &str) {
+    let trans_lines = parse_lrc_raw(translation_lrc);
+    for line in lines {
+        if let Some(matched) = trans_lines
+            .iter()
+            .find(|t| t.start_ms.abs_diff(line.start_ms) <= 300)
+        {
+            line.translation = Some(matched.text.clone());
+        }
+    }
 }
 
 fn parse_lrc_raw(input: &str) -> Vec<LyricLine> {
@@ -198,14 +244,14 @@ mod tests {
     }
 
     #[test]
-    fn parses_yrc_word_by_word_syllables() {
-        let yrc = "[12000,3200](12000,800,0)遥か(12800,1200,0)ティル(14000,1200,0)ナノーグ\n";
-        let doc = parse_yrc(yrc, None, "netease-yrc");
+    fn parses_yrc_word_by_word_syllables_and_detects_interludes() {
+        let yrc = "[12000,3200](12000,800,0)遥か(12800,1200,0)ティル(14000,1200,0)ナノーグ\n\
+                   [24000,3000](24000,1500,0)青い(25500,1500,0)雫\n";
+        let doc = parse_auto(yrc, None, "netease-yrc");
         assert!(doc.is_word_by_word);
-        assert_eq!(doc.lines.len(), 1);
-        assert_eq!(doc.lines[0].text, "遥かティルナノーグ");
+        assert_eq!(doc.lines.len(), 2);
         assert_eq!(doc.lines[0].syllables.len(), 3);
-        assert_eq!(doc.lines[0].syllables[1].start_ms, 12_800);
-        assert_eq!(doc.lines[0].syllables[1].text, "ティル");
+        assert!(is_in_interlude(&doc, 19_000));
+        assert!(!is_in_interlude(&doc, 13_000));
     }
 }

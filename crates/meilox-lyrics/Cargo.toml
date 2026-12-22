@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 meilox-model.workspace = true
+roxmltree.workspace = true
 
 [lints]
 workspace = true
