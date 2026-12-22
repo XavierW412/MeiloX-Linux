@@ -1,9 +1,12 @@
 import { useEffect } from 'react';
-import { Moon, Play, Plug, Sparkles, Sun } from 'lucide-react';
+import { Moon, Play, Plug, Sliders, Sparkles, Sun } from 'lucide-react';
+import { LocalMusicView } from './features/local/LocalMusicView';
 import { GlassSidebar } from './features/navigation/GlassSidebar';
 import { FullscreenPlayer } from './features/player/FullscreenPlayer';
 import { MiniPlayerCapsule } from './features/player/MiniPlayerCapsule';
 import { usePlayerStore } from './stores/usePlayerStore';
+
+const EQ_LABELS = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
 
 export function App() {
   const {
@@ -11,23 +14,56 @@ export function App() {
     darkMode,
     reduceTransparency,
     activeSource,
+    platformSummary,
     tracks,
     currentIndex,
+    equalizer,
+    hydrateFromCore,
     toggleDarkMode,
     toggleReduceTransparency,
     setActiveSource,
     selectTrack,
     setFullscreenOpen,
+    setEqualizer,
+    togglePlayPause,
+    nextTrack,
+    prevTrack,
   } = usePlayerStore();
+
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    void hydrateFromCore().then((fn) => {
+      cleanup = fn;
+    });
+    return () => cleanup?.();
+  }, [hydrateFromCore]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
     document.documentElement.classList.toggle('reduce-transparency', reduceTransparency);
   }, [darkMode, reduceTransparency]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlayPause();
+      } else if (e.ctrlKey && e.code === 'ArrowRight') {
+        e.preventDefault();
+        nextTrack();
+      } else if (e.ctrlKey && e.code === 'ArrowLeft') {
+        e.preventDefault();
+        prevTrack();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [togglePlayPause, nextTrack, prevTrack]);
+
   return (
     <div className="relative flex h-full w-full overflow-hidden bg-[var(--mx-bg)] text-[var(--mx-text)]">
-      {/* Ambient soft background glow behind the translucent sidebar */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute -top-24 -left-24 h-[420px] w-[420px] rounded-full opacity-35 blur-[96px]"
@@ -52,7 +88,7 @@ export function App() {
               {route === 'downloads' && '离线下载'}
             </h1>
             <p className="text-[13px] text-[var(--mx-text-muted)]">
-              MeiloX-Linux · Rust Headless Core + Apple Music Liquid Glass
+              MeiloX-Linux · {platformSummary}
             </p>
           </div>
 
@@ -80,34 +116,79 @@ export function App() {
           </div>
         </header>
 
-        {route === 'settings' ? (
-          <section className="glass-surface max-w-[680px] rounded-[20px] p-5">
-            <h2 className="mb-4 text-[16px] font-semibold">外观与性能偏好</h2>
-            <div className="flex flex-col gap-4 text-[14px]">
-              <label className="flex items-center justify-between">
-                <div>
-                  <div className="font-medium">深色模式</div>
-                  <div className="text-[12px] text-[var(--mx-text-muted)]">
-                    适配夜间沉浸听歌体验
+        {route === 'local' ? (
+          <LocalMusicView />
+        ) : route === 'settings' ? (
+          <div className="flex max-w-[740px] flex-col gap-5">
+            <section className="glass-surface rounded-[20px] p-5">
+              <h2 className="mb-4 text-[16px] font-semibold">外观与性能偏好</h2>
+              <div className="flex flex-col gap-4 text-[14px]">
+                <label className="flex items-center justify-between">
+                  <div>
+                    <div className="font-medium">深色模式</div>
+                    <div className="text-[12px] text-[var(--mx-text-muted)]">
+                      适配夜间沉浸听歌体验
+                    </div>
                   </div>
-                </div>
-                <input type="checkbox" checked={darkMode} onChange={toggleDarkMode} />
-              </label>
-              <label className="flex items-center justify-between">
-                <div>
-                  <div className="font-medium">减弱透明度（低功耗模式）</div>
-                  <div className="text-[12px] text-[var(--mx-text-muted)]">
-                    关闭毛玻璃模糊与 WebGL2 流体背景，进一步降低 GPU 占用
+                  <input type="checkbox" checked={darkMode} onChange={toggleDarkMode} />
+                </label>
+                <label className="flex items-center justify-between">
+                  <div>
+                    <div className="font-medium">减弱透明度（低功耗模式）</div>
+                    <div className="text-[12px] text-[var(--mx-text-muted)]">
+                      关闭毛玻璃模糊与 WebGL2 流体背景，进一步降低 GPU 占用
+                    </div>
                   </div>
+                  <input
+                    type="checkbox"
+                    checked={reduceTransparency}
+                    onChange={toggleReduceTransparency}
+                  />
+                </label>
+              </div>
+            </section>
+
+            <section className="glass-surface rounded-[20px] p-5">
+              <div className="mb-4 flex items-center justify-between">
+                <div className="flex items-center gap-2 text-[16px] font-semibold">
+                  <Sliders size={16} className="text-[var(--mx-accent)]" />
+                  10 段参量均衡器 (Rust Biquad DSP)
                 </div>
-                <input
-                  type="checkbox"
-                  checked={reduceTransparency}
-                  onChange={toggleReduceTransparency}
-                />
-              </label>
-            </div>
-          </section>
+                <label className="flex items-center gap-2 text-[13px]">
+                  <span>启用</span>
+                  <input
+                    type="checkbox"
+                    checked={equalizer.enabled}
+                    onChange={(e) => setEqualizer({ ...equalizer, enabled: e.target.checked })}
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-5 gap-3 sm:grid-cols-10">
+                {EQ_LABELS.map((freq, idx) => (
+                  <div key={freq} className="flex flex-col items-center gap-1.5 text-[11px]">
+                    <span className="text-[var(--mx-text-muted)]">
+                      {equalizer.gainsDb[idx] > 0 ? `+${equalizer.gainsDb[idx]}` : equalizer.gainsDb[idx]}dB
+                    </span>
+                    <input
+                      type="range"
+                      min={-12}
+                      max={12}
+                      step={1}
+                      value={equalizer.gainsDb[idx]}
+                      aria-label={`${freq}Hz 增益`}
+                      onChange={(e) => {
+                        const next = [...equalizer.gainsDb];
+                        next[idx] = Number(e.target.value);
+                        setEqualizer({ ...equalizer, gainsDb: next });
+                      }}
+                      className="h-24 w-4 cursor-pointer [writing-mode:vertical-lr] [direction:rtl] accent-[var(--mx-accent)]"
+                    />
+                    <span className="font-medium">{freq}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
         ) : (
           <>
             <section className="mb-8 grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -143,7 +224,7 @@ export function App() {
             </section>
 
             <section>
-              <h2 className="mb-3.5 text-[18px] font-bold">快速试听队列</h2>
+              <h2 className="mb-3.5 text-[18px] font-bold">当前播放队列</h2>
               <div className="glass-surface overflow-hidden rounded-[20px]">
                 {tracks.map((track, idx) => {
                   const active = idx === currentIndex;
@@ -157,14 +238,22 @@ export function App() {
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-3.5">
-                        <div
-                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
-                          style={{
-                            background: `linear-gradient(135deg, ${track.palette[0]}, ${track.palette[1]})`,
-                          }}
-                        >
-                          <Play size={16} fill="currentColor" />
-                        </div>
+                        {track.artworkUri ? (
+                          <img
+                            src={track.artworkUri}
+                            alt={track.title}
+                            className="h-11 w-11 shrink-0 rounded-xl object-cover shadow-sm"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
+                            style={{
+                              background: `linear-gradient(135deg, ${track.palette[0]}, ${track.palette[1]})`,
+                            }}
+                          >
+                            <Play size={16} fill="currentColor" />
+                          </div>
+                        )}
                         <div className="min-w-0">
                           <div className="truncate text-[14px] font-semibold">{track.title}</div>
                           <div className="truncate text-[12.5px] text-[var(--mx-text-muted)]">

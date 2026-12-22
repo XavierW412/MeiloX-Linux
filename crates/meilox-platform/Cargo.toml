@@ -8,5 +8,9 @@ license.workspace = true
 meilox-model.workspace = true
 serde.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+tokio.workspace = true
+zbus.workspace = true
+
 [lints]
 workspace = true

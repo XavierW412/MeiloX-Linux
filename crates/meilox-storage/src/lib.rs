@@ -1,8 +1,13 @@
-//! SQLite (WAL) persistence for typed opaque tracks, queue snapshots, and installed sources.
+//! SQLite (WAL) persistence for typed opaque tracks, queue snapshots, local folders,
+//! lyrics cache, plugin encrypted KV storage, and artwork LRU cache.
 
-use std::path::Path;
+pub mod artwork;
 
-use meilox_model::{InstalledSourceSummary, QueueSnapshot, Track};
+pub use artwork::ArtworkStore;
+
+use std::path::{Path, PathBuf};
+
+use meilox_model::{InstalledSourceSummary, LyricsDocument, QueueSnapshot, Track};
 use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
 
@@ -12,6 +17,15 @@ pub enum StorageError {
     Sqlite(#[from] rusqlite::Error),
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// Returns the default XDG-compliant data directory (`~/.local/share/meilox-linux`).
+pub fn default_data_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("meilox-linux")
 }
 
 pub struct StorageRepository {
@@ -20,6 +34,9 @@ pub struct StorageRepository {
 
 impl StorageRepository {
     pub fn open_file(path: &Path) -> Result<Self, StorageError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         let conn = Connection::open(path)?;
         Self::init(conn)
     }
@@ -56,6 +73,27 @@ impl StorageRepository {
                 payload_json TEXT NOT NULL,
                 updated_at   INTEGER NOT NULL DEFAULT (unixepoch())
             );
+
+            CREATE TABLE IF NOT EXISTS local_folders (
+                folder_path TEXT PRIMARY KEY,
+                added_at    INTEGER NOT NULL DEFAULT (unixepoch())
+            );
+
+            CREATE TABLE IF NOT EXISTS lyrics_cache (
+                provider_id  TEXT NOT NULL,
+                track_id     TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                updated_at   INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY (provider_id, track_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS plugin_kv (
+                package_id TEXT NOT NULL,
+                namespace  TEXT NOT NULL,
+                ciphertext BLOB NOT NULL,
+                updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY (package_id, namespace)
+            );
             ",
         )?;
         Ok(Self { conn })
@@ -85,6 +123,26 @@ impl StorageRepository {
             tracks.push(serde_json::from_str(&json)?);
         }
         Ok(tracks)
+    }
+
+    pub fn add_local_folder(&self, folder_path: &str) -> Result<(), StorageError> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO local_folders (folder_path, added_at) VALUES (?1, unixepoch())",
+            params![folder_path],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_local_folders(&self) -> Result<Vec<String>, StorageError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT folder_path FROM local_folders ORDER BY added_at ASC")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     pub fn save_queue_snapshot(&self, snapshot: &QueueSnapshot) -> Result<(), StorageError> {
@@ -139,6 +197,18 @@ impl StorageRepository {
         Ok(())
     }
 
+    pub fn delete_installed_source(&self, package_id: &str) -> Result<(), StorageError> {
+        self.conn.execute(
+            "DELETE FROM installed_sources WHERE package_id = ?1",
+            params![package_id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM plugin_kv WHERE package_id = ?1",
+            params![package_id],
+        )?;
+        Ok(())
+    }
+
     pub fn list_installed_sources(&self) -> Result<Vec<InstalledSourceSummary>, StorageError> {
         let mut stmt = self
             .conn
@@ -150,6 +220,76 @@ impl StorageRepository {
         }
         Ok(out)
     }
+
+    pub fn save_cached_lyrics(
+        &self,
+        provider_id: &str,
+        track_id: &str,
+        doc: &LyricsDocument,
+    ) -> Result<(), StorageError> {
+        let json = serde_json::to_string(doc)?;
+        self.conn.execute(
+            "INSERT INTO lyrics_cache (provider_id, track_id, payload_json, updated_at)
+             VALUES (?1, ?2, ?3, unixepoch())
+             ON CONFLICT(provider_id, track_id) DO UPDATE SET
+               payload_json = excluded.payload_json,
+               updated_at = unixepoch()",
+            params![provider_id, track_id, json],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_cached_lyrics(
+        &self,
+        provider_id: &str,
+        track_id: &str,
+    ) -> Result<Option<LyricsDocument>, StorageError> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT payload_json FROM lyrics_cache WHERE provider_id = ?1 AND track_id = ?2",
+                params![provider_id, track_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match raw {
+            Some(json) => Ok(Some(serde_json::from_str(&json)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn save_plugin_kv(
+        &self,
+        package_id: &str,
+        namespace: &str,
+        ciphertext: &[u8],
+    ) -> Result<(), StorageError> {
+        self.conn.execute(
+            "INSERT INTO plugin_kv (package_id, namespace, ciphertext, updated_at)
+             VALUES (?1, ?2, ?3, unixepoch())
+             ON CONFLICT(package_id, namespace) DO UPDATE SET
+               ciphertext = excluded.ciphertext,
+               updated_at = unixepoch()",
+            params![package_id, namespace, ciphertext],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_plugin_kv(
+        &self,
+        package_id: &str,
+        namespace: &str,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        let raw: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT ciphertext FROM plugin_kv WHERE package_id = ?1 AND namespace = ?2",
+                params![package_id, namespace],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(raw)
+    }
 }
 
 #[cfg(test)]
@@ -159,8 +299,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trips_tracks_and_queue_snapshot_v3() {
+    fn round_trips_tracks_folders_and_queue_snapshot_v3() {
         let repo = StorageRepository::open_in_memory().expect("open sqlite");
+        repo.add_local_folder("/home/user/Music")
+            .expect("add folder");
+        assert_eq!(
+            repo.list_local_folders().expect("list folders"),
+            vec!["/home/user/Music".to_owned()]
+        );
+
         let track = Track {
             provider_id: "local".to_owned(),
             track_id: "local:/music/01.flac".to_owned(),
@@ -171,7 +318,7 @@ mod tests {
             }],
             album: None,
             duration_ms: 333_000,
-            artwork_uri: None,
+            artwork_uri: Some("meilox-art://demo.jpg".to_owned()),
             quality_label: Some("FLAC".to_owned()),
             explicit: false,
             local_path: Some("/music/01.flac".to_owned()),
@@ -180,7 +327,10 @@ mod tests {
         repo.upsert_track(&track).expect("upsert track");
         let tracks = repo.list_tracks_by_provider("local").expect("list tracks");
         assert_eq!(tracks.len(), 1);
-        assert_eq!(tracks[0].track_id, track.track_id);
+        assert_eq!(
+            tracks[0].artwork_uri.as_deref(),
+            Some("meilox-art://demo.jpg")
+        );
 
         let snap = QueueSnapshot {
             schema_version: 3,

@@ -1,17 +1,32 @@
-//! Built-in `local` music library scanner using `lofty` metadata extraction.
+//! Built-in `local` music library scanner with embedded artwork caching and sidecar lyric discovery.
 
+use std::fs;
 use std::path::Path;
 
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
 use lofty::tag::Accessor;
 use meilox_model::{AlbumCredit, ArtistCredit, Track};
+use meilox_storage::ArtworkStore;
 use walkdir::WalkDir;
 
 const AUDIO_EXTENSIONS: &[&str] = &["flac", "mp3", "m4a", "aac", "ogg", "opus", "wav", "alac"];
 
-/// Scans a directory recursively and extracts metadata for supported audio files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SidecarLyrics {
+    Ttml(String),
+    Lrc(String),
+}
+
+/// Scans a directory recursively, extracting metadata and optionally caching embedded cover art.
 pub fn scan_directory(root: &Path) -> Vec<Track> {
+    scan_directory_with_artwork(root, None)
+}
+
+pub fn scan_directory_with_artwork(
+    root: &Path,
+    artwork_store: Option<&ArtworkStore>,
+) -> Vec<Track> {
     if !root.exists() {
         return Vec::new();
     }
@@ -30,12 +45,29 @@ pub fn scan_directory(root: &Path) -> Vec<Track> {
             continue;
         }
 
-        tracks.push(probe_audio_file(path, &ext_lower));
+        tracks.push(probe_audio_file(path, &ext_lower, artwork_store));
     }
     tracks
 }
 
-fn probe_audio_file(path: &Path, ext_lower: &str) -> Track {
+/// Looks for a sibling `.ttml` or `.lrc` sidecar file next to a local audio track.
+pub fn find_sidecar_lyrics(audio_path: &Path) -> Option<SidecarLyrics> {
+    let ttml_path = audio_path.with_extension("ttml");
+    if ttml_path.is_file()
+        && let Ok(content) = fs::read_to_string(&ttml_path)
+    {
+        return Some(SidecarLyrics::Ttml(content));
+    }
+    let lrc_path = audio_path.with_extension("lrc");
+    if lrc_path.is_file()
+        && let Ok(content) = fs::read_to_string(&lrc_path)
+    {
+        return Some(SidecarLyrics::Lrc(content));
+    }
+    None
+}
+
+fn probe_audio_file(path: &Path, ext_lower: &str, artwork_store: Option<&ArtworkStore>) -> Track {
     let fallback_title = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -90,6 +122,12 @@ fn probe_audio_file(path: &Path, ext_lower: &str) -> Track {
             album_id: None,
         });
 
+    let artwork_uri = tag.and_then(|t| t.pictures().first()).and_then(|pic| {
+        let store = artwork_store?;
+        let mime = pic.mime_type().map(lofty::picture::MimeType::as_str);
+        store.store_bytes(pic.data(), mime).ok()
+    });
+
     Track {
         provider_id: "local".to_owned(),
         track_id: format!("local:{canonical}"),
@@ -100,7 +138,7 @@ fn probe_audio_file(path: &Path, ext_lower: &str) -> Track {
         }],
         album,
         duration_ms,
-        artwork_uri: None,
+        artwork_uri,
         quality_label,
         explicit: false,
         local_path: Some(canonical),
@@ -109,22 +147,27 @@ fn probe_audio_file(path: &Path, ext_lower: &str) -> Track {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use tempfile::tempdir;
 
     use super::*;
 
     #[test]
-    fn skips_non_audio_and_detects_supported_extensions() {
+    fn skips_non_audio_detects_extensions_and_discovers_sidecar_lrc() {
         let dir = tempdir().expect("tempdir");
         fs::write(dir.path().join("notes.txt"), b"hello").expect("write txt");
-        fs::write(dir.path().join("demo.flac"), b"not-real-flac").expect("write flac");
+        let audio = dir.path().join("demo.flac");
+        fs::write(&audio, b"not-real-flac").expect("write flac");
+        fs::write(dir.path().join("demo.lrc"), "[00:01.00]Hello Linux").expect("write lrc");
 
         let found = scan_directory(dir.path());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].provider_id, "local");
         assert_eq!(found[0].title, "demo");
         assert_eq!(found[0].quality_label.as_deref(), Some("FLAC"));
+
+        assert_eq!(
+            find_sidecar_lyrics(&audio),
+            Some(SidecarLyrics::Lrc("[00:01.00]Hello Linux".to_owned()))
+        );
     }
 }

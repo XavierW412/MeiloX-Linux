@@ -10,10 +10,20 @@ describe('MeiloX-Linux Desktop Shell', () => {
     expect(screen.getByRole('button', { name: '播放' })).toBeInTheDocument();
   });
 
-  it('opens fullscreen dynamic player with word-by-word lyrics', () => {
+  it('opens fullscreen dynamic player with lyrics and volume controls', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: '展开逐字歌词' }));
     expect(screen.getByRole('dialog', { name: '全屏播放器' })).toBeInTheDocument();
     expect(screen.getByText('遥かティルナノーグ')).toBeInTheDocument();
+    expect(screen.getByLabelText('音量')).toBeInTheDocument();
+  });
+
+  it('switches to Local Music scanner and 10-band Equalizer settings', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: '本地音乐' }));
+    expect(screen.getByText('本地音乐目录扫描')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+    expect(screen.getByText('10 段参量均衡器 (Rust Biquad DSP)')).toBeInTheDocument();
   });
 });

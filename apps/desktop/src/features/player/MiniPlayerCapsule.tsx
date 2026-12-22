@@ -84,12 +84,20 @@ export function MiniPlayerCapsule() {
           onClick={() => setFullscreenOpen(true)}
           className="flex min-w-0 flex-1 items-center gap-3 rounded-full px-2 py-1 text-left transition hover:bg-[var(--mx-pill-hover)]"
         >
-          <div
-            className="h-10 w-10 shrink-0 rounded-lg shadow-sm"
-            style={{
-              background: `linear-gradient(135deg, ${track.palette[0]}, ${track.palette[1]})`,
-            }}
-          />
+          {track.artworkUri ? (
+            <img
+              src={track.artworkUri}
+              alt={track.title}
+              className="h-10 w-10 shrink-0 rounded-lg object-cover shadow-sm"
+            />
+          ) : (
+            <div
+              className="h-10 w-10 shrink-0 rounded-lg shadow-sm"
+              style={{
+                background: `linear-gradient(135deg, ${track.palette[0]}, ${track.palette[1]})`,
+              }}
+            />
+          )}
           <div className="min-w-0 flex-1">
             <div className="truncate text-[13.5px] font-semibold leading-tight">{track.title}</div>
             <div className="truncate text-[12px] text-[var(--mx-text-muted)]">{track.artist}</div>

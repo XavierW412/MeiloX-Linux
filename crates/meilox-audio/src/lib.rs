@@ -1,4 +1,13 @@
-//! Pure Rust playback queue, transport state machine, and 10-band equalizer model.
+//! Pure Rust playback engine: Symphonia decoder, 10-band biquad EQ, cpal/PipeWire output,
+//! and queue transport controller.
+
+pub mod decoder;
+pub mod dsp;
+pub mod engine;
+
+pub use decoder::{AudioDecoder, AudioSpec, DecodeError};
+pub use dsp::EqualizerBank;
+pub use engine::AudioEngine;
 
 use meilox_model::{PlaybackStatus, QueueSnapshot, RepeatMode, Track};
 use serde::{Deserialize, Serialize};
@@ -30,6 +39,7 @@ pub struct PlaybackEngineState {
     pub queue: Vec<Track>,
     pub current_index: Option<usize>,
     pub position_ms: u64,
+    pub energy: f32,
     pub repeat_mode: RepeatMode,
     pub shuffle_enabled: bool,
     pub volume: f32,
@@ -43,6 +53,7 @@ impl Default for PlaybackEngineState {
             queue: Vec::new(),
             current_index: None,
             position_ms: 0,
+            energy: 0.0,
             repeat_mode: RepeatMode::Off,
             shuffle_enabled: false,
             volume: 0.85,
@@ -70,6 +81,7 @@ impl PlaybackController {
                 queue: snapshot.items,
                 current_index: valid_index,
                 position_ms: snapshot.position_ms,
+                energy: 0.0,
                 repeat_mode: snapshot.repeat_mode,
                 shuffle_enabled: snapshot.shuffle_enabled,
                 volume: snapshot.volume.clamp(0.0, 1.0),
@@ -80,6 +92,11 @@ impl PlaybackController {
 
     pub fn state(&self) -> &PlaybackEngineState {
         &self.state
+    }
+
+    pub fn sync_live_metrics(&mut self, position_ms: u64, energy: f32) {
+        self.state.position_ms = position_ms;
+        self.state.energy = energy.clamp(0.0, 1.0);
     }
 
     pub fn current_track(&self) -> Option<&Track> {
@@ -101,6 +118,10 @@ impl PlaybackController {
         }
     }
 
+    pub fn set_status(&mut self, status: PlaybackStatus) {
+        self.state.status = status;
+    }
+
     pub fn toggle_play_pause(&mut self) {
         match self.state.status {
             PlaybackStatus::Playing => self.state.status = PlaybackStatus::Paused,
@@ -120,12 +141,24 @@ impl PlaybackController {
 
     pub fn seek(&mut self, position_ms: u64) {
         if let Some(track) = self.current_track() {
-            self.state.position_ms = position_ms.min(track.duration_ms.max(position_ms));
+            let ceiling = if track.duration_ms > 0 {
+                track.duration_ms
+            } else {
+                position_ms
+            };
+            self.state.position_ms = position_ms.min(ceiling);
         }
     }
 
     pub fn set_volume(&mut self, volume: f32) {
         self.state.volume = volume.clamp(0.0, 1.0);
+    }
+
+    pub fn set_equalizer(&mut self, mut eq: EqualizerState) {
+        for g in &mut eq.gains_db {
+            *g = g.clamp(-12.0, 12.0);
+        }
+        self.state.equalizer = eq;
     }
 
     pub fn cycle_repeat_mode(&mut self) {
@@ -230,7 +263,6 @@ mod tests {
         assert_eq!(ctrl.next_track().map(|t| t.track_id.as_str()), Some("1"));
 
         ctrl.seek(12_000);
-        // Pressing previous >3s into song rewinds to 0s
         assert_eq!(
             ctrl.previous_track().map(|t| t.track_id.as_str()),
             Some("1")
