@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop-lyrics",
   "description": "Capabilities for the floating desktop lyrics window",
-  "windows": ["desktop-lyrics"],
+  "windows": ["desktop-lyrics", "mini-player"],
   "permissions": ["core:default", "core:window:allow-start-dragging", "core:window:allow-close"]
 }

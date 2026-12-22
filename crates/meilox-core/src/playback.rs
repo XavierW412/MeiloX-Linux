@@ -316,6 +316,80 @@ impl AppFacade {
         self.queue_revision
     }
 
+    pub fn preferred_quality(&self) -> Option<&str> {
+        self.preferred_quality.as_deref()
+    }
+
+    pub fn set_preferred_quality(&mut self, quality: Option<String>) {
+        self.preferred_quality = quality.filter(|q| !q.trim().is_empty());
+    }
+
+    pub fn list_audio_output_devices(&self) -> Vec<meilox_model::AudioOutputDeviceInfo> {
+        meilox_audio::AudioEngine::list_output_devices()
+    }
+
+    pub fn select_audio_output_device(&self, device_name: Option<String>) {
+        self.audio.select_output_device(device_name);
+    }
+
+    pub fn insert_next_in_queue(&mut self, track: Track) -> Result<(), CoreError> {
+        self.queue_revision = self.queue_revision.saturating_add(1);
+        self.playback.insert_next(track);
+        self.storage
+            .save_queue_snapshot(&self.playback.to_snapshot())?;
+        Ok(())
+    }
+
+    pub fn append_to_queue(&mut self, track: Track) -> Result<(), CoreError> {
+        self.queue_revision = self.queue_revision.saturating_add(1);
+        self.playback.append_to_queue(track);
+        self.storage
+            .save_queue_snapshot(&self.playback.to_snapshot())?;
+        Ok(())
+    }
+
+    pub fn remove_from_queue_async(
+        &mut self,
+        index: usize,
+    ) -> Result<Option<PreparedPlaybackLoad>, CoreError> {
+        self.queue_revision = self.queue_revision.saturating_add(1);
+        let removed_active = self.playback.remove_at(index);
+        let prep = if removed_active {
+            if self.playback.current_track().is_some() {
+                self.prepare_current_playback_load(0)
+            } else {
+                self.bump_playback_request();
+                self.audio.stop();
+                self.audio_loaded = false;
+                Ok(None)
+            }
+        } else {
+            Ok(None)
+        };
+        self.storage
+            .save_queue_snapshot(&self.playback.to_snapshot())?;
+        prep
+    }
+
+    pub fn reorder_queue(&mut self, from: usize, to: usize) -> Result<(), CoreError> {
+        self.queue_revision = self.queue_revision.saturating_add(1);
+        self.playback.move_item(from, to);
+        self.storage
+            .save_queue_snapshot(&self.playback.to_snapshot())?;
+        Ok(())
+    }
+
+    pub fn clear_queue(&mut self) -> Result<(), CoreError> {
+        self.queue_revision = self.queue_revision.saturating_add(1);
+        self.bump_playback_request();
+        self.audio.stop();
+        self.audio_loaded = false;
+        self.playback.clear_queue();
+        self.storage
+            .save_queue_snapshot(&self.playback.to_snapshot())?;
+        Ok(())
+    }
+
     /// Starts a new queue context, setting `Loading` for remote tracks and returning a lock-free
     /// `PreparedPlaybackLoad` so the caller can resolve audio without blocking playback controls.
     pub fn begin_play_tracks_async(
@@ -474,7 +548,7 @@ impl AppFacade {
             kind: PreparedPlaybackKind::Remote {
                 qualities_invocation,
                 resolve_invocation: Box::new(resolve_invocation),
-                preferred_quality: None,
+                preferred_quality: self.preferred_quality.clone(),
                 network_grants: summary.network_grants,
                 plugins_dir: self.plugins_dir(),
             },

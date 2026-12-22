@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use meilox_model::AudioOutputDeviceInfo;
 
 use crate::EqualizerState;
 use crate::decoder::AudioDecoder;
@@ -37,6 +38,7 @@ enum EngineCommand {
     Seek(u64),
     SetVolume(f32),
     SetEq(EqualizerState),
+    SelectOutputDevice(Option<String>),
     Shutdown,
 }
 
@@ -150,6 +152,27 @@ impl AudioEngine {
         let _ = self.tx.send(EngineCommand::SetEq(eq));
     }
 
+    /// Lists available Linux/system audio output devices via `cpal` (`P11`).
+    pub fn list_output_devices() -> Vec<AudioOutputDeviceInfo> {
+        let host = cpal::default_host();
+        let default_name = host.default_output_device().and_then(|d| d.name().ok());
+        let Ok(devices) = host.output_devices() else {
+            return Vec::new();
+        };
+        devices
+            .filter_map(|d| d.name().ok())
+            .map(|name| AudioOutputDeviceInfo {
+                is_default: default_name.as_deref() == Some(name.as_str()),
+                name,
+            })
+            .collect()
+    }
+
+    /// Switches the active `cpal` output stream to the named device (or system default when `None`).
+    pub fn select_output_device(&self, device_name: Option<String>) {
+        let _ = self.tx.send(EngineCommand::SelectOutputDevice(device_name));
+    }
+
     pub fn position_ms(&self) -> u64 {
         self.runtime.position_ms.load(Ordering::Acquire)
     }
@@ -169,9 +192,18 @@ impl Drop for AudioEngine {
     }
 }
 
-fn try_open_cpal_stream(runtime: &Arc<SharedAudioRuntime>) -> Option<(cpal::Stream, u32)> {
+fn try_open_cpal_stream(
+    runtime: &Arc<SharedAudioRuntime>,
+    preferred_name: Option<&str>,
+) -> Option<(cpal::Stream, u32)> {
     let host = cpal::default_host();
-    let device = host.default_output_device()?;
+    let device = preferred_name
+        .and_then(|target| {
+            host.output_devices()
+                .ok()?
+                .find(|d| d.name().ok().as_deref() == Some(target))
+        })
+        .or_else(|| host.default_output_device())?;
     let supported = device.default_output_config().ok()?;
     let sample_rate = supported.sample_rate().0;
     let format = supported.sample_format();
@@ -373,6 +405,7 @@ fn handle_engine_command(
                 eq.update(&eq_state);
             }
         }
+        EngineCommand::SelectOutputDevice(_) => {}
         EngineCommand::Shutdown => return false,
     }
     true
@@ -383,9 +416,9 @@ fn audio_worker_loop(
     runtime: &Arc<SharedAudioRuntime>,
     allow_silent: bool,
 ) {
-    let output_stream = try_open_cpal_stream(runtime);
-    let output_rate = output_stream.as_ref().map_or(48_000, |(_, sr)| *sr);
-    let has_hardware_output = output_stream.is_some();
+    let mut output_stream = try_open_cpal_stream(runtime, None);
+    let mut output_rate = output_stream.as_ref().map_or(48_000, |(_, sr)| *sr);
+    let mut has_hardware_output = output_stream.is_some();
 
     if let Ok(mut eq) = runtime.eq.lock() {
         *eq = EqualizerBank::new(output_rate, &EqualizerState::default());
@@ -396,10 +429,22 @@ fn audio_worker_loop(
         eof_reached: false,
         last_tick: Instant::now(),
     };
-    let max_buffer_samples = (output_rate as usize) * 2;
+    let mut max_buffer_samples = (output_rate as usize) * 2;
 
     loop {
         while let Ok(cmd) = rx.try_recv() {
+            if let EngineCommand::SelectOutputDevice(name) = cmd {
+                // 切换输出设备前先释放旧流，避免双流重叠发声。
+                drop(output_stream);
+                output_stream = try_open_cpal_stream(runtime, name.as_deref());
+                output_rate = output_stream.as_ref().map_or(48_000, |(_, sr)| *sr);
+                has_hardware_output = output_stream.is_some();
+                max_buffer_samples = (output_rate as usize) * 2;
+                if let Ok(mut q) = runtime.pcm_queue.lock() {
+                    q.clear();
+                }
+                continue;
+            }
             if !handle_engine_command(
                 cmd,
                 runtime,

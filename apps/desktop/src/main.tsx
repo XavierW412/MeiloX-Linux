@@ -3,9 +3,18 @@ import { createRoot } from 'react-dom/client';
 import './styles/liquid-glass.css';
 import { App } from './App';
 import { DesktopLyricsWindow } from './windows/DesktopLyricsWindow';
+import { MiniPlayerWindow } from './windows/MiniPlayerWindow';
 
-const isDesktopLyrics = window.location.hash === '#desktop-lyrics';
+const hash = window.location.hash;
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>{isDesktopLyrics ? <DesktopLyricsWindow /> : <App />}</StrictMode>,
+  <StrictMode>
+    {hash === '#desktop-lyrics' ? (
+      <DesktopLyricsWindow />
+    ) : hash === '#mini-player' ? (
+      <MiniPlayerWindow />
+    ) : (
+      <App />
+    )}
+  </StrictMode>,
 );

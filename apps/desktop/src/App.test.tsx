@@ -22,6 +22,31 @@ vi.mock('./api/bridge', async (importOriginal) => ({
   listUserPlaylistsIpc: vi.fn(),
   getPlaylistDetailIpc: vi.fn(),
   hydratePlaylistTracksIpc: vi.fn(),
+  listSavedAlbumsIpc: vi.fn(async () => ({ items: [], hasMore: false, nextOffset: 0 })),
+  listFollowedArtistsIpc: vi.fn(async () => ({ items: [], hasMore: false, nextOffset: 0 })),
+  isCollectionSavedIpc: vi.fn(async () => false),
+  setCollectionSavedIpc: vi.fn(async (_p, _t, _id, saved) => saved),
+  setTrackLikedIpc: vi.fn(async (_p, _id, liked) => liked),
+  createPlaylistIpc: vi.fn(),
+  getHomeFeedIpc: vi.fn(async () => ({ sections: [], categories: [], hasMore: false })),
+  getDiscoverFeedIpc: vi.fn(async () => ({ sections: [], categories: [], hasMore: false })),
+  getDiscoveryToplistsIpc: vi.fn(async () => []),
+  searchCatalogIpc: vi.fn(),
+  getSearchHotIpc: vi.fn(async () => ['晴天']),
+  getSearchSuggestionsIpc: vi.fn(async () => []),
+  getAlbumDetailIpc: vi.fn(),
+  getArtistDetailIpc: vi.fn(),
+  getRecentSongsIpc: vi.fn(async () => []),
+  getListeningStatsIpc: vi.fn(async () => null),
+  getPodcastHomeIpc: vi.fn(async () => ({ categories: [], featured: [], personalized: [] })),
+  getSubscribedPodcastsIpc: vi.fn(async () => []),
+  listAudioOutputDevicesIpc: vi.fn(async () => [{ name: 'PipeWire Built-in', isDefault: true }]),
+  selectAudioOutputDeviceIpc: vi.fn(async () => {}),
+  setPreferredQualityIpc: vi.fn(async (q) => q),
+  clearQueueIpc: vi.fn(),
+  removeFromQueueIpc: vi.fn(),
+  reorderQueueIpc: vi.fn(),
+  insertNextInQueueIpc: vi.fn(),
   getTrackLyricsIpc: vi.fn(),
   playTracksIpc: vi.fn(),
   scanLocalFolderIpc: vi.fn(),
@@ -380,5 +405,40 @@ describe('MeiloX-Linux Desktop Shell (MeloXDesktop V10)', () => {
     // Clicking row 2 plays with exact index 1
     fireEvent.click(screen.getByText('曲目二'));
     expect(bridge.playTracksIpc).toHaveBeenCalledWith([t1, t2, t1], 1);
+  });
+
+  it('supports 4-type search, settings audio device & quality selection, and queue clear', async () => {
+    vi.mocked(bridge.searchCatalogIpc).mockResolvedValue({
+      searchType: 'album',
+      tracks: [],
+      playlists: [],
+      albums: [{
+        providerId: 'netease', albumId: 'alb-1', title: '叶惠美',
+        artists: [{ name: '周杰伦', artistId: 'art-1' }],
+      }],
+      artists: [],
+      hasMore: false,
+      nextOffset: 1,
+    });
+    vi.mocked(bridge.clearQueueIpc).mockResolvedValue({
+      ...playback, queue: [], currentIndex: null, status: 'stopped',
+    });
+
+    render(<App />);
+    await screen.findByText('本地曲库');
+
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    fireEvent.click(screen.getByRole('tab', { name: '专辑' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索音乐' }), { target: { value: '叶惠美' } });
+    expect(await screen.findByText('叶惠美')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+    expect(await screen.findByText(/PipeWire Built-in/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: '偏好在线音质' }), { target: { value: 'lossless' } });
+    expect(bridge.setPreferredQualityIpc).toHaveBeenCalledWith('lossless');
+
+    fireEvent.click(screen.getByRole('button', { name: '切换播放队列侧栏' }));
+    fireEvent.click(screen.getByRole('button', { name: '清除' }));
+    await waitFor(() => expect(bridge.clearQueueIpc).toHaveBeenCalled());
   });
 });

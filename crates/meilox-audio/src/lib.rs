@@ -210,6 +210,87 @@ impl PlaybackController {
         self.reset_shuffle_order();
     }
 
+    /// Inserts a track immediately after the currently playing item (`P11`).
+    pub fn insert_next(&mut self, track: Track) {
+        let insert_at = self
+            .state
+            .current_index
+            .map_or(self.state.queue.len(), |idx| {
+                (idx + 1).min(self.state.queue.len())
+            });
+        self.state.queue.insert(insert_at, track);
+        self.reset_shuffle_order();
+    }
+
+    /// Appends a track to the end of the queue (`P11`).
+    pub fn append_to_queue(&mut self, track: Track) {
+        self.state.queue.push(track);
+        self.reset_shuffle_order();
+    }
+
+    /// Removes the item at `index`, keeping `current_index` accurate.
+    /// Returns `true` when the active playing track itself was removed.
+    pub fn remove_at(&mut self, index: usize) -> bool {
+        if index >= self.state.queue.len() {
+            return false;
+        }
+        self.state.queue.remove(index);
+        let removed_active = match self.state.current_index {
+            Some(cur) if cur == index => {
+                if self.state.queue.is_empty() {
+                    self.state.current_index = None;
+                    self.state.status = PlaybackStatus::Stopped;
+                    self.state.position_ms = 0;
+                } else {
+                    self.state.current_index = Some(cur.min(self.state.queue.len() - 1));
+                    self.state.position_ms = 0;
+                }
+                true
+            }
+            Some(cur) if index < cur => {
+                self.state.current_index = Some(cur - 1);
+                false
+            }
+            _ => false,
+        };
+        self.reset_shuffle_order();
+        removed_active
+    }
+
+    /// Reorders a queue entry while keeping `current_index` pointed at the same playing entry (`P11`).
+    pub fn move_item(&mut self, from: usize, to: usize) {
+        let len = self.state.queue.len();
+        if from >= len || to >= len || from == to {
+            return;
+        }
+        let item = self.state.queue.remove(from);
+        self.state.queue.insert(to, item);
+        if let Some(cur) = self.state.current_index {
+            let next_cur = if cur == from {
+                to
+            } else if from < cur && cur <= to {
+                cur - 1
+            } else if to <= cur && cur < from {
+                cur + 1
+            } else {
+                cur
+            };
+            self.state.current_index = Some(next_cur);
+        }
+        self.reset_shuffle_order();
+    }
+
+    /// Clears the entire queue and resets playback to Stopped (`P11`).
+    pub fn clear_queue(&mut self) {
+        self.state.queue.clear();
+        self.state.current_index = None;
+        self.state.status = PlaybackStatus::Stopped;
+        self.state.position_ms = 0;
+        self.state.energy = 0.0;
+        self.state.error = None;
+        self.shuffle_order.clear();
+    }
+
     pub fn advance_after_finished(&mut self) -> Option<&Track> {
         if self.state.repeat_mode == RepeatMode::One && self.state.current_index.is_some() {
             self.state.position_ms = 0;

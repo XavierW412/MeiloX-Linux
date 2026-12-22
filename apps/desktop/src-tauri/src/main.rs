@@ -6,6 +6,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 mod auth;
+mod discovery;
 mod library;
 mod web_auth;
 
@@ -23,8 +24,8 @@ use meilox_core::{
     resolve_playback_load_lockfree,
 };
 use meilox_model::{
-    EnsureSourceOutcome, InstalledSourceSummary, LyricsDocument, SourceInstallPreview,
-    SourceSessionState, Track,
+    AudioOutputDeviceInfo, EnsureSourceOutcome, InstalledSourceSummary, LyricsDocument,
+    SourceInstallPreview, SourceSessionState, Track,
 };
 use meilox_platform::{MprisCommand, PlatformEnvironment};
 use meilox_plugin::{
@@ -331,6 +332,114 @@ async fn set_equalizer(
     with_facade(&state, move |guard| {
         guard.set_equalizer(eq);
         Ok(guard.playback_state().clone())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn insert_next_in_queue(
+    track: Track,
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<PlaybackEngineState, String> {
+    let next = with_facade(&state, move |guard| {
+        guard
+            .insert_next_in_queue(track)
+            .map_err(|e| e.to_string())?;
+        Ok(guard.playback_state().clone())
+    })
+    .await?;
+    let _ = app.emit("playback-state-changed", &next);
+    Ok(next)
+}
+
+#[tauri::command]
+async fn append_to_queue(
+    track: Track,
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<PlaybackEngineState, String> {
+    let next = with_facade(&state, move |guard| {
+        guard.append_to_queue(track).map_err(|e| e.to_string())?;
+        Ok(guard.playback_state().clone())
+    })
+    .await?;
+    let _ = app.emit("playback-state-changed", &next);
+    Ok(next)
+}
+
+#[tauri::command]
+async fn remove_from_queue(
+    index: usize,
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<PlaybackEngineState, String> {
+    let pending = with_facade(&state, move |guard| {
+        guard
+            .remove_from_queue_async(index)
+            .map_err(|e| e.to_string())
+    })
+    .await?;
+    finish_playback_transition(app, &state, pending).await
+}
+
+#[tauri::command]
+async fn reorder_queue(
+    from: usize,
+    to: usize,
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<PlaybackEngineState, String> {
+    let next = with_facade(&state, move |guard| {
+        guard.reorder_queue(from, to).map_err(|e| e.to_string())?;
+        Ok(guard.playback_state().clone())
+    })
+    .await?;
+    let _ = app.emit("playback-state-changed", &next);
+    Ok(next)
+}
+
+#[tauri::command]
+async fn clear_queue(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<PlaybackEngineState, String> {
+    let next = with_facade(&state, move |guard| {
+        guard.clear_queue().map_err(|e| e.to_string())?;
+        Ok(guard.playback_state().clone())
+    })
+    .await?;
+    let _ = app.emit("playback-state-changed", &next);
+    Ok(next)
+}
+
+#[tauri::command]
+async fn set_preferred_quality(
+    quality: Option<String>,
+    state: State<'_, DesktopState>,
+) -> Result<Option<String>, String> {
+    with_facade(&state, move |guard| {
+        guard.set_preferred_quality(quality);
+        Ok(guard.preferred_quality().map(str::to_owned))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn list_audio_output_devices(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<AudioOutputDeviceInfo>, String> {
+    with_facade(&state, move |guard| Ok(guard.list_audio_output_devices())).await
+}
+
+#[tauri::command]
+async fn select_audio_output_device(
+    device_name: Option<String>,
+    state: State<'_, DesktopState>,
+) -> Result<(), String> {
+    with_facade(&state, move |guard| {
+        guard.select_audio_output_device(device_name);
+        Ok(())
     })
     .await
 }
@@ -671,6 +780,29 @@ fn toggle_desktop_lyrics(app: AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Toggles the compact always-on-top Mini Player window (`P12`) without recreating the audio engine.
+#[tauri::command]
+fn toggle_mini_player(app: AppHandle) -> Result<bool, String> {
+    if let Some(existing) = app.get_webview_window("mini-player") {
+        let _ = existing.close();
+        return Ok(false);
+    }
+    WebviewWindowBuilder::new(
+        &app,
+        "mini-player",
+        WebviewUrl::App("index.html#mini-player".into()),
+    )
+    .title("MeiloX Mini")
+    .inner_size(320.0, 124.0)
+    .resizable(false)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .build()
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 fn apply_mpris_command(facade: &mut AppFacade, cmd: MprisCommand) -> Option<PreparedPlaybackLoad> {
     match cmd {
         MprisCommand::Play => {
@@ -744,6 +876,7 @@ fn spawn_event_pump(
         });
 }
 
+#[allow(clippy::too_many_lines)]
 fn main() {
     let facade = AppFacade::open_persistent(None)
         .or_else(|_| AppFacade::open(None))
@@ -817,6 +950,40 @@ fn main() {
             library::list_user_playlists,
             library::get_playlist_detail,
             library::hydrate_playlist_tracks,
+            library::list_saved_albums,
+            library::list_followed_artists,
+            library::get_account_profile,
+            library::is_track_liked,
+            library::set_track_liked,
+            library::is_collection_saved,
+            library::set_collection_saved,
+            library::create_playlist,
+            library::update_playlist,
+            library::delete_playlist,
+            library::playlist_add_tracks,
+            library::playlist_remove_tracks,
+            library::playlist_reorder_tracks,
+            discovery::get_home_feed,
+            discovery::get_discover_feed,
+            discovery::get_daily_songs,
+            discovery::get_discovery_toplists,
+            discovery::get_personal_radio,
+            discovery::get_intelligence_tracks,
+            discovery::search_catalog,
+            discovery::get_search_hot,
+            discovery::get_search_suggestions,
+            discovery::get_album_detail,
+            discovery::get_artist_detail,
+            discovery::resolve_share_link,
+            discovery::get_recent_songs,
+            discovery::get_listening_stats,
+            discovery::report_playback_history,
+            discovery::get_podcast_home,
+            discovery::get_subscribed_podcasts,
+            discovery::get_podcast_detail,
+            discovery::set_podcast_subscribed,
+            discovery::get_track_qualities,
+            discovery::get_alternate_versions,
             get_playback_state,
             scan_local_music,
             list_local_tracks,
@@ -829,6 +996,14 @@ fn main() {
             toggle_shuffle,
             cycle_repeat_mode,
             set_equalizer,
+            insert_next_in_queue,
+            append_to_queue,
+            remove_from_queue,
+            reorder_queue,
+            clear_queue,
+            set_preferred_quality,
+            list_audio_output_devices,
+            select_audio_output_device,
             get_track_lyrics,
             fetch_registry_index,
             ensure_official_source,
@@ -843,7 +1018,8 @@ fn main() {
             get_plugin_config_fields,
             update_plugin_config,
             choose_music_path,
-            toggle_desktop_lyrics
+            toggle_desktop_lyrics,
+            toggle_mini_player
         ])
         .run(tauri::generate_context!())
         .expect("error while running MeiloX-Linux desktop shell");

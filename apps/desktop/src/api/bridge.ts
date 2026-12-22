@@ -250,6 +250,188 @@ export interface HydratedTrackSliceDto {
   paginationWarning?: string | null;
 }
 
+export interface AlbumSummaryDto {
+  providerId: string;
+  albumId: string;
+  title: string;
+  artworkUri?: string | null;
+  artists: ArtistCredit[];
+  trackCount?: number | null;
+  description?: string | null;
+  publishedAtMs?: number | null;
+}
+
+export interface AlbumPageDto {
+  items: AlbumSummaryDto[];
+  hasMore: boolean;
+  nextCursor?: string | null;
+  nextOffset: number;
+  paginationWarning?: string | null;
+}
+
+export interface AlbumDetailSnapshotDto {
+  album: AlbumSummaryDto;
+  tracks: TrackDto[];
+  hasMore: boolean;
+  nextCursor?: string | null;
+}
+
+export interface ArtistSummaryDto {
+  providerId: string;
+  artistId: string;
+  name: string;
+  artworkUri?: string | null;
+  description?: string | null;
+  trackCount?: number | null;
+  albumCount?: number | null;
+}
+
+export interface ArtistPageDto {
+  items: ArtistSummaryDto[];
+  hasMore: boolean;
+  nextCursor?: string | null;
+  nextOffset: number;
+  paginationWarning?: string | null;
+}
+
+export interface ArtistDetailSnapshotDto {
+  artist: ArtistSummaryDto;
+  topTracks: TrackDto[];
+  albums: AlbumSummaryDto[];
+}
+
+export interface AccountProfileDetailDto {
+  accountId: string;
+  nickname: string;
+  avatarUrl?: string | null;
+  signature?: string | null;
+  level?: number | null;
+  listenSongs?: number | null;
+  follows?: number | null;
+  followers?: number | null;
+  playlistCount?: number | null;
+  playlistSubscribedCount?: number | null;
+}
+
+export interface FeedCategoryDto {
+  id: string;
+  title: string;
+}
+
+export interface FeedCardItemDto {
+  id: string;
+  title: string;
+  subtitle?: string | null;
+  artworkUri?: string | null;
+  detail?: string | null;
+  targetKind: string;
+  providerId: string;
+  contentId: string;
+  route?: string | null;
+  track?: TrackDto | null;
+}
+
+export interface FeedSectionDto {
+  id: string;
+  title: string;
+  layout: string;
+  cards: FeedCardItemDto[];
+}
+
+export interface FeedPageDto {
+  sections: FeedSectionDto[];
+  categories: FeedCategoryDto[];
+  hasMore: boolean;
+  nextCursor?: string | null;
+}
+
+export interface DailyRecommendationsPageDto {
+  title: string;
+  description?: string | null;
+  tracks: TrackDto[];
+  reasons: Record<string, string>;
+}
+
+export interface SearchResultsPageDto {
+  searchType: 'track' | 'playlist' | 'album' | 'artist';
+  tracks: TrackDto[];
+  playlists: PlaylistSummaryDto[];
+  albums: AlbumSummaryDto[];
+  artists: ArtistSummaryDto[];
+  hasMore: boolean;
+  nextCursor?: string | null;
+  nextOffset: number;
+  paginationWarning?: string | null;
+}
+
+export interface ResolvedLinkTargetDto {
+  kind: string;
+  providerId: string;
+  contentId: string;
+  route?: string | null;
+}
+
+export interface PodcastSummaryDto {
+  providerId: string;
+  podcastId: string;
+  name: string;
+  artworkUri?: string | null;
+  description?: string | null;
+  category?: string | null;
+  hostName?: string | null;
+  programCount: number;
+  subscriberCount: number;
+  playCount: number;
+  isSubscribed: boolean;
+}
+
+export interface PodcastProgramItemDto {
+  providerId: string;
+  programId: string;
+  podcastId: string;
+  podcastName: string;
+  title: string;
+  artworkUri?: string | null;
+  description?: string | null;
+  durationMs: number;
+  listenerCount: number;
+  likedCount: number;
+  mainSongId?: string | null;
+  createTime?: number | null;
+}
+
+export interface PodcastHomeDataDto {
+  categories: FeedCategoryDto[];
+  featured: PodcastSummaryDto[];
+  personalized: PodcastSummaryDto[];
+}
+
+export interface PodcastDetailDataDto {
+  podcast: PodcastSummaryDto;
+  programs: PodcastProgramItemDto[];
+  hasMore: boolean;
+  totalCount: number;
+  nextOffset: number;
+}
+
+export interface RecentSongRecordDto {
+  track: TrackDto;
+  playedAtMs?: number | null;
+  playCount?: number | null;
+  sourceKind: 'local' | 'cloud';
+}
+
+export interface ListeningStatsSummaryDto {
+  period: string;
+  totalMinutes: number;
+  listenedDays: number;
+}
+
+export interface AudioOutputDeviceInfoDto {
+  name: string;
+  isDefault: boolean;
+}
+
 export interface BootstrapPayloadDto {
   platform: {
     os: string;
@@ -597,4 +779,384 @@ export async function chooseMusicPathIpc(directory: boolean): Promise<string | n
 export async function toggleDesktopLyricsIpc(): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   return invoke<boolean>('toggle_desktop_lyrics');
+}
+
+export async function toggleMiniPlayerIpc(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('toggle_mini_player');
+}
+
+// --- L11 / L12 Collections & Playlist Mutations ---
+
+export async function listSavedAlbumsIpc(params: {
+  providerId: string;
+  offset?: number;
+  limit?: number;
+  cursor?: string | null;
+}): Promise<AlbumPageDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<AlbumPageDto>('list_saved_albums', {
+    providerId: params.providerId,
+    offset: params.offset ?? 0,
+    limit: params.limit ?? 30,
+    cursor: params.cursor ?? null,
+  });
+}
+
+export async function listFollowedArtistsIpc(params: {
+  providerId: string;
+  offset?: number;
+  limit?: number;
+  cursor?: string | null;
+}): Promise<ArtistPageDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ArtistPageDto>('list_followed_artists', {
+    providerId: params.providerId,
+    offset: params.offset ?? 0,
+    limit: params.limit ?? 30,
+    cursor: params.cursor ?? null,
+  });
+}
+
+export async function getAccountProfileIpc(
+  providerId: string,
+  accountId?: string,
+): Promise<AccountProfileDetailDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<AccountProfileDetailDto | null>('get_account_profile', {
+    providerId,
+    accountId: accountId ?? null,
+  });
+}
+
+export async function isTrackLikedIpc(providerId: string, trackId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('is_track_liked', { providerId, trackId });
+}
+
+export async function setTrackLikedIpc(
+  providerId: string,
+  trackId: string,
+  liked: boolean,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return liked;
+  return invoke<boolean>('set_track_liked', { providerId, trackId, liked });
+}
+
+export async function isCollectionSavedIpc(
+  providerId: string,
+  collectionType: 'playlist' | 'album' | 'artist',
+  contentId: string,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('is_collection_saved', { providerId, collectionType, contentId });
+}
+
+export async function setCollectionSavedIpc(
+  providerId: string,
+  collectionType: 'playlist' | 'album' | 'artist',
+  contentId: string,
+  saved: boolean,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return saved;
+  return invoke<boolean>('set_collection_saved', { providerId, collectionType, contentId, saved });
+}
+
+export async function createPlaylistIpc(
+  providerId: string,
+  title: string,
+  description?: string,
+  isPrivate = false,
+): Promise<PlaylistSummaryDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<PlaylistSummaryDto>('create_playlist', {
+    providerId,
+    title,
+    description: description ?? null,
+    private: isPrivate,
+  });
+}
+
+export async function updatePlaylistIpc(
+  providerId: string,
+  playlistId: string,
+  title: string,
+  description?: string,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('update_playlist', {
+    providerId,
+    playlistId,
+    title,
+    description: description ?? null,
+  });
+}
+
+export async function deletePlaylistIpc(
+  providerId: string,
+  playlistId: string,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('delete_playlist', { providerId, playlistId });
+}
+
+export async function playlistAddTracksIpc(
+  providerId: string,
+  playlistId: string,
+  trackIds: string[],
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('playlist_add_tracks', { providerId, playlistId, trackIds });
+}
+
+export async function playlistRemoveTracksIpc(
+  providerId: string,
+  playlistId: string,
+  trackIds: string[],
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('playlist_remove_tracks', { providerId, playlistId, trackIds });
+}
+
+export async function playlistReorderTracksIpc(
+  providerId: string,
+  playlistId: string,
+  trackIds: string[],
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('playlist_reorder_tracks', { providerId, playlistId, trackIds });
+}
+
+// --- D10 / D11 / D12 Discovery, Search, Recent & Podcasts ---
+
+export async function getHomeFeedIpc(
+  providerId: string,
+  refresh = false,
+): Promise<FeedPageDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<FeedPageDto>('get_home_feed', { providerId, refresh });
+}
+
+export async function getDiscoverFeedIpc(
+  providerId: string,
+  categoryId?: string | null,
+  cursor?: string | null,
+): Promise<FeedPageDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<FeedPageDto>('get_discover_feed', {
+    providerId,
+    categoryId: categoryId ?? null,
+    cursor: cursor ?? null,
+  });
+}
+
+export async function getDailySongsIpc(
+  providerId: string,
+): Promise<DailyRecommendationsPageDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<DailyRecommendationsPageDto>('get_daily_songs', { providerId });
+}
+
+export async function getDiscoveryToplistsIpc(
+  providerId: string,
+): Promise<PlaylistSummaryDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<PlaylistSummaryDto[]>('get_discovery_toplists', { providerId });
+}
+
+export async function getPersonalRadioIpc(
+  providerId: string,
+  mode?: string,
+): Promise<TrackDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<TrackDto[]>('get_personal_radio', { providerId, mode: mode ?? null });
+}
+
+export async function getIntelligenceTracksIpc(
+  providerId: string,
+  trackId: string,
+  playlistId: string,
+): Promise<TrackDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<TrackDto[]>('get_intelligence_tracks', { providerId, trackId, playlistId });
+}
+
+export async function searchCatalogIpc(params: {
+  providerId: string;
+  query: string;
+  searchType?: 'track' | 'playlist' | 'album' | 'artist';
+  offset?: number;
+  limit?: number;
+  cursor?: string | null;
+}): Promise<SearchResultsPageDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<SearchResultsPageDto>('search_catalog', {
+    providerId: params.providerId,
+    query: params.query,
+    searchType: params.searchType ?? 'track',
+    offset: params.offset ?? 0,
+    limit: params.limit ?? 30,
+    cursor: params.cursor ?? null,
+  });
+}
+
+export async function getSearchHotIpc(providerId: string): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<string[]>('get_search_hot', { providerId });
+}
+
+export async function getSearchSuggestionsIpc(
+  providerId: string,
+  query: string,
+): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<string[]>('get_search_suggestions', { providerId, query });
+}
+
+export async function getAlbumDetailIpc(
+  providerId: string,
+  albumId: string,
+): Promise<AlbumDetailSnapshotDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<AlbumDetailSnapshotDto>('get_album_detail', { providerId, albumId });
+}
+
+export async function getArtistDetailIpc(
+  providerId: string,
+  artistId: string,
+): Promise<ArtistDetailSnapshotDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ArtistDetailSnapshotDto>('get_artist_detail', { providerId, artistId });
+}
+
+export async function resolveShareLinkIpc(
+  providerId: string,
+  url: string,
+): Promise<ResolvedLinkTargetDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ResolvedLinkTargetDto | null>('resolve_share_link', { providerId, url });
+}
+
+export async function getRecentSongsIpc(
+  providerId: string,
+  limit = 50,
+): Promise<RecentSongRecordDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<RecentSongRecordDto[]>('get_recent_songs', { providerId, limit });
+}
+
+export async function getListeningStatsIpc(
+  providerId: string,
+  period: 'Week' | 'Month' = 'Week',
+): Promise<ListeningStatsSummaryDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ListeningStatsSummaryDto | null>('get_listening_stats', { providerId, period });
+}
+
+export async function reportPlaybackHistoryIpc(
+  providerId: string,
+  trackId: string,
+  durationSec: number,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('report_playback_history', { providerId, trackId, durationSec });
+}
+
+export async function getPodcastHomeIpc(providerId: string): Promise<PodcastHomeDataDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<PodcastHomeDataDto>('get_podcast_home', { providerId });
+}
+
+export async function getSubscribedPodcastsIpc(
+  providerId: string,
+  offset = 0,
+  limit = 30,
+): Promise<PodcastSummaryDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<PodcastSummaryDto[]>('get_subscribed_podcasts', { providerId, offset, limit });
+}
+
+export async function getPodcastDetailIpc(
+  providerId: string,
+  podcastId: string,
+  offset = 0,
+  limit = 30,
+): Promise<PodcastDetailDataDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<PodcastDetailDataDto>('get_podcast_detail', {
+    providerId,
+    podcastId,
+    offset,
+    limit,
+  });
+}
+
+export async function setPodcastSubscribedIpc(
+  providerId: string,
+  podcastId: string,
+  subscribed: boolean,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return subscribed;
+  return invoke<boolean>('set_podcast_subscribed', { providerId, podcastId, subscribed });
+}
+
+// --- P11 Queue Editing, Quality, Alternate Version & Output Devices ---
+
+export async function insertNextInQueueIpc(track: TrackDto): Promise<PlaybackEngineStateDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<PlaybackEngineStateDto>('insert_next_in_queue', { track });
+}
+
+export async function appendToQueueIpc(track: TrackDto): Promise<PlaybackEngineStateDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<PlaybackEngineStateDto>('append_to_queue', { track });
+}
+
+export async function removeFromQueueIpc(index: number): Promise<PlaybackEngineStateDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<PlaybackEngineStateDto>('remove_from_queue', { index });
+}
+
+export async function reorderQueueIpc(
+  from: number,
+  to: number,
+): Promise<PlaybackEngineStateDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<PlaybackEngineStateDto>('reorder_queue', { from, to });
+}
+
+export async function clearQueueIpc(): Promise<PlaybackEngineStateDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<PlaybackEngineStateDto>('clear_queue');
+}
+
+export async function getTrackQualitiesIpc(
+  providerId: string,
+  trackId: string,
+): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<string[]>('get_track_qualities', { providerId, trackId });
+}
+
+export async function getAlternateVersionsIpc(
+  providerId: string,
+  trackId: string,
+): Promise<TrackDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<TrackDto[]>('get_alternate_versions', { providerId, trackId });
+}
+
+export async function setPreferredQualityIpc(quality: string | null): Promise<string | null> {
+  if (!isTauriRuntime()) return quality;
+  return invoke<string | null>('set_preferred_quality', { quality });
+}
+
+export async function listAudioOutputDevicesIpc(): Promise<AudioOutputDeviceInfoDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<AudioOutputDeviceInfoDto[]>('list_audio_output_devices');
+}
+
+export async function selectAudioOutputDeviceIpc(deviceName: string | null): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('select_audio_output_device', { deviceName });
 }

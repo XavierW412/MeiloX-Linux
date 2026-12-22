@@ -1,6 +1,7 @@
 //! Top-level headless business facade orchestrating storage, QuickJS `.meisource` plugins,
 //! local library, lyrics, real-time Symphonia+cpal audio playback, and desktop platform projections.
 
+pub mod discovery;
 pub mod library;
 pub mod playback;
 pub mod qr_encode;
@@ -34,9 +35,16 @@ use meilox_storage::{ArtworkStore, StorageError, StorageRepository, default_data
 use serde_json::{Value, json};
 use thiserror::Error;
 
+pub use discovery::{
+    parse_account_profile_detail, parse_album_detail, parse_album_page, parse_artist_detail,
+    parse_artist_page, parse_daily_recommendations, parse_feed_page, parse_listening_stats_summary,
+    parse_plugin_album, parse_plugin_artist, parse_podcast_detail, parse_podcast_home,
+    parse_podcast_summary, parse_recent_songs, parse_resolved_link, parse_search_results_page,
+};
 pub use library::{
     DEFAULT_LIBRARY_PAGE_SIZE, hydrate_slice_via_catalog_tracks, parse_liked_tracks_response,
-    parse_playlist_detail, parse_playlist_page, parse_playlist_tracks_fallback, parse_plugin_track,
+    parse_playlist_detail, parse_playlist_page, parse_playlist_tracks_fallback,
+    parse_plugin_playlist, parse_plugin_track,
 };
 pub use meilox_model::{
     HydratedTrackSlice, PlaylistDetailSnapshot, PlaylistPage, PlaylistSummary, QrLoginSnapshot,
@@ -250,6 +258,7 @@ pub struct AppFacade {
     state_seq: u64,
     playback_request_id: u64,
     queue_revision: u64,
+    preferred_quality: Option<String>,
     active_package_by_provider: BTreeMap<String, String>,
     staged_packages: BTreeMap<String, StagedPackage>,
     continuation_store: ContinuationStore,
@@ -314,6 +323,7 @@ impl AppFacade {
             state_seq: 1,
             playback_request_id: 0,
             queue_revision: 1,
+            preferred_quality: None,
             active_package_by_provider: BTreeMap::new(),
             staged_packages: BTreeMap::new(),
             continuation_store: ContinuationStore::default(),

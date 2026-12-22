@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ListMusic, Music2, Play, RefreshCw } from 'lucide-react';
+import { ListMusic, Music2, Play, Plus, RefreshCw } from 'lucide-react';
 import {
+  createPlaylistIpc,
   getPlaylistDetailIpc,
   listUserPlaylistsIpc,
   type PlaylistSummaryDto,
@@ -42,6 +43,11 @@ export function PlaylistsView() {
 
   const [created, setCreated] = useState<PlaylistGroupState>(INITIAL_GROUP);
   const [saved, setSaved] = useState<PlaylistGroupState>(INITIAL_GROUP);
+  const [creatingOpen, setCreatingOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newDesc, setNewDesc] = useState('');
+  const [newPrivate, setNewPrivate] = useState(false);
+  const [submittingCreate, setSubmittingCreate] = useState(false);
   const reqSeqRef = useRef(0);
 
   const fetchGroup = useCallback(
@@ -150,6 +156,33 @@ export function PlaylistsView() {
       }
     } catch (err) {
       reportError(err);
+    }
+  };
+
+  const handleCreatePlaylist = async () => {
+    const trimmed = newTitle.trim();
+    if (!trimmed || submittingCreate) return;
+    setSubmittingCreate(true);
+    try {
+      const createdPl = await createPlaylistIpc('netease', trimmed, newDesc.trim() || undefined, newPrivate);
+      if (createdPl) {
+        setCreated((prev) => ({ ...prev, items: [createdPl, ...prev.items] }));
+        setCreatingOpen(false);
+        setNewTitle('');
+        setNewDesc('');
+        setNewPrivate(false);
+        pushDetail({
+          kind: 'playlist',
+          providerId: createdPl.providerId,
+          contentId: createdPl.playlistId,
+          title: createdPl.title,
+          artworkUri: createdPl.artworkUri ?? undefined,
+        });
+      }
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setSubmittingCreate(false);
     }
   };
 
@@ -315,6 +348,58 @@ export function PlaylistsView() {
 
   return (
     <div className="flex flex-col gap-10">
+      <div className="flex items-center justify-between">
+        <span className="text-[13px] text-[var(--mx-muted)]">自建与收藏歌单独立分页加载</span>
+        <button
+          type="button"
+          onClick={() => setCreatingOpen((v) => !v)}
+          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--mx-accent)] px-4 py-1.5 text-[13px] font-semibold text-white hover:opacity-90"
+        >
+          <Plus size={15} /> 新建歌单
+        </button>
+      </div>
+
+      {creatingOpen && (
+        <div className="flex max-w-[460px] flex-col gap-3 rounded-[14px] bg-[var(--mx-group-fill)] p-4">
+          <div className="text-[14px] font-semibold">新建网易云歌单</div>
+          <input
+            type="text"
+            value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+            placeholder="输入歌单名称"
+            className="rounded-[9px] bg-[var(--mx-canvas)] px-3 py-2 text-[13.5px] outline-none"
+          />
+          <input
+            type="text"
+            value={newDesc}
+            onChange={(e) => setNewDesc(e.target.value)}
+            placeholder="简介（可选）"
+            className="rounded-[9px] bg-[var(--mx-canvas)] px-3 py-2 text-[13px] outline-none"
+          />
+          <label className="flex items-center gap-2 text-[12.5px] text-[var(--mx-muted)]">
+            <input type="checkbox" checked={newPrivate} onChange={(e) => setNewPrivate(e.target.checked)} />
+            设为隐私歌单
+          </label>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setCreatingOpen(false)}
+              className="rounded-full bg-[var(--mx-pill-hover)] px-4 py-1.5 text-[12.5px]"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={submittingCreate || !newTitle.trim()}
+              onClick={() => void handleCreatePlaylist()}
+              className="rounded-full bg-[var(--mx-accent)] px-4 py-1.5 text-[12.5px] font-semibold text-white disabled:opacity-40"
+            >
+              {submittingCreate ? '创建中…' : '创建'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {renderSection('我创建的歌单', 'created', created, '暂无自建歌单。')}
       {renderSection('我收藏的歌单', 'saved', saved, '暂无收藏歌单，可在发现页收藏喜欢的歌单。')}
     </div>

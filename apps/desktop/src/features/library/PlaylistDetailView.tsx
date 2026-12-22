@@ -1,10 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MoreHorizontal, Music2, Play, Shuffle, Star } from 'lucide-react';
 import {
+  ArrowDown,
+  ArrowUp,
+  Heart,
+  ListPlus,
+  MoreHorizontal,
+  Music2,
+  Pencil,
+  Play,
+  Shuffle,
+  Star,
+  Trash2,
+} from 'lucide-react';
+import {
+  deletePlaylistIpc,
   getPlaylistDetailIpc,
   hydratePlaylistTracksIpc,
+  isCollectionSavedIpc,
+  playlistRemoveTracksIpc,
+  playlistReorderTracksIpc,
   type PlaylistDetailSnapshotDto,
+  setCollectionSavedIpc,
   type TrackDto,
+  updatePlaylistIpc,
 } from '../../api/bridge';
 import {
   type DetailStackEntry,
@@ -27,8 +45,24 @@ function formatPlayCount(count: number): string {
 }
 
 export function PlaylistDetailView({ entry }: { entry: DetailStackEntry }) {
-  const { tracks: queueTracks, currentIndex, playTrackList } = usePlayerStore();
+  const {
+    tracks: queueTracks,
+    currentIndex,
+    likedTrackMap,
+    playTrackList,
+    insertNextInQueue,
+    toggleTrackLike,
+    popDetail,
+    reportError,
+  } = usePlayerStore();
   const [detail, setDetail] = useState<PlaylistDetailSnapshotDto | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [savingStar, setSavingStar] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [mutating, setMutating] = useState(false);
   const [loadedMap, setLoadedMap] = useState<Map<number, UiTrack | null>>(new Map());
   const [unavailableSet, setUnavailableSet] = useState<Set<number>>(new Set());
   const [visibleCount, setVisibleCount] = useState(0);
@@ -75,7 +109,100 @@ export function PlaylistDetailView({ entry }: { entry: DetailStackEntry }) {
 
   useEffect(() => {
     void loadDetail();
-  }, [loadDetail]);
+    let cancelled = false;
+    void isCollectionSavedIpc(entry.providerId, 'playlist', entry.contentId)
+      .then((v) => { if (!cancelled) setSaved(v); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [loadDetail, entry.providerId, entry.contentId]);
+
+  const handleToggleStar = async () => {
+    if (savingStar || !detail) return;
+    const next = !saved;
+    setSavingStar(true);
+    setSaved(next);
+    try {
+      const confirmed = await setCollectionSavedIpc(
+        detail.playlist.providerId,
+        'playlist',
+        detail.playlist.playlistId,
+        next,
+      );
+      setSaved(confirmed);
+    } catch (err) {
+      setSaved(!next);
+      reportError(err);
+    } finally {
+      setSavingStar(false);
+    }
+  };
+
+  const handleSaveEdit = async () => {
+    if (!detail || mutating || !editTitle.trim()) return;
+    setMutating(true);
+    try {
+      await updatePlaylistIpc(
+        detail.playlist.providerId,
+        detail.playlist.playlistId,
+        editTitle.trim(),
+        editDesc.trim(),
+      );
+      setDetail({
+        ...detail,
+        playlist: { ...detail.playlist, title: editTitle.trim(), description: editDesc.trim() || undefined },
+      });
+      setEditing(false);
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!detail || mutating) return;
+    setMutating(true);
+    try {
+      await deletePlaylistIpc(detail.playlist.providerId, detail.playlist.playlistId);
+      popDetail();
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setMutating(false);
+      setConfirmDelete(false);
+    }
+  };
+
+  const handleRemoveTrack = async (trackId: string) => {
+    if (!detail || mutating) return;
+    setMutating(true);
+    try {
+      await playlistRemoveTracksIpc(detail.playlist.providerId, detail.playlist.playlistId, [trackId]);
+      await loadDetail();
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleReorderTrack = async (rowIdx: number, delta: -1 | 1) => {
+    if (!detail || mutating || detail.trackIds.length === 0) return;
+    const targetIdx = rowIdx + delta;
+    if (targetIdx < 0 || targetIdx >= detail.trackIds.length) return;
+    const prevIds = detail.trackIds;
+    const nextIds = [...prevIds];
+    [nextIds[rowIdx], nextIds[targetIdx]] = [nextIds[targetIdx], nextIds[rowIdx]];
+    setMutating(true);
+    try {
+      await playlistReorderTracksIpc(detail.playlist.providerId, detail.playlist.playlistId, nextIds);
+      await loadDetail();
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setMutating(false);
+    }
+  };
 
   const hydrateRange = async (offset: number, limit = 30, isTailJump = false) => {
     if (!detail || loadingMore) return;
@@ -245,12 +372,39 @@ export function PlaylistDetailView({ entry }: { entry: DetailStackEntry }) {
             </button>
             <button
               type="button"
-              aria-label="收藏歌单"
-              title="收藏状态同步将在 L11 接入"
-              className="flex h-[34px] w-[34px] items-center justify-center rounded-full border border-[var(--mx-accent)]/60 text-[var(--mx-accent)] hover:bg-[var(--mx-group-fill)]"
+              disabled={savingStar}
+              onClick={() => void handleToggleStar()}
+              aria-label={saved ? '取消收藏歌单' : '收藏歌单'}
+              className={`flex h-[34px] w-[34px] items-center justify-center rounded-full border border-[var(--mx-accent)]/60 ${
+                saved ? 'bg-[var(--mx-accent)] text-white' : 'text-[var(--mx-accent)] hover:bg-[var(--mx-group-fill)]'
+              }`}
             >
-              <Star size={15} />
+              <Star size={15} fill={saved ? 'currentColor' : 'none'} />
             </button>
+            {detail.playlist.editableActions.includes('update') && (
+              <button
+                type="button"
+                aria-label="编辑歌单信息"
+                onClick={() => {
+                  setEditTitle(detail.playlist.title);
+                  setEditDesc(detail.playlist.description ?? '');
+                  setEditing((v) => !v);
+                }}
+                className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-[var(--mx-group-fill)] text-[var(--mx-muted)] hover:text-[var(--mx-text)]"
+              >
+                <Pencil size={14} />
+              </button>
+            )}
+            {detail.playlist.editableActions.includes('delete') && (
+              <button
+                type="button"
+                aria-label="删除歌单"
+                onClick={() => setConfirmDelete(true)}
+                className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-[var(--mx-group-fill)] text-[var(--mx-danger)] hover:bg-[var(--mx-pill-active)]"
+              >
+                <Trash2 size={14} />
+              </button>
+            )}
             <button
               type="button"
               aria-label="更多歌单操作"
@@ -259,6 +413,46 @@ export function PlaylistDetailView({ entry }: { entry: DetailStackEntry }) {
               <MoreHorizontal size={16} />
             </button>
           </div>
+
+          {editing && (
+            <div className="mt-3 flex max-w-[420px] flex-col gap-2 rounded-[12px] bg-[var(--mx-group-fill)] p-3">
+              <input
+                type="text"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="rounded-[8px] bg-[var(--mx-canvas)] px-3 py-1.5 text-[13px] outline-none"
+              />
+              <input
+                type="text"
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+                placeholder="歌单简介"
+                className="rounded-[8px] bg-[var(--mx-canvas)] px-3 py-1.5 text-[12.5px] outline-none"
+              />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setEditing(false)} className="rounded-full bg-[var(--mx-pill-hover)] px-3 py-1 text-[12px]">
+                  取消
+                </button>
+                <button type="button" disabled={mutating} onClick={() => void handleSaveEdit()} className="rounded-full bg-[var(--mx-accent)] px-3 py-1 text-[12px] font-semibold text-white">
+                  保存
+                </button>
+              </div>
+            </div>
+          )}
+
+          {confirmDelete && (
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-[12px] bg-[var(--mx-group-fill)] px-3.5 py-2.5 text-[12.5px]">
+              <span>确认永久删除自建歌单「{detail.playlist.title}」？</span>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setConfirmDelete(false)} className="rounded-full bg-[var(--mx-pill-hover)] px-3 py-1">
+                  取消
+                </button>
+                <button type="button" disabled={mutating} onClick={() => void handleDelete()} className="rounded-full bg-[var(--mx-danger)] px-3 py-1 font-semibold text-white">
+                  确认删除
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -323,44 +517,101 @@ export function PlaylistDetailView({ entry }: { entry: DetailStackEntry }) {
           }
 
           const isActive = activeTrackId === track.id;
+          const isLiked = Boolean(likedTrackMap[track.id]);
+          const canRemove = detail.playlist.editableActions.includes('removeTracks');
+          const canReorder = detail.playlist.editableActions.includes('reorderTracks');
           return (
-            <button
+            <div
               key={`${keyId}@${rowIdx}`}
-              type="button"
-              onClick={() => playFromIndex(rowIdx)}
-              className="flex w-full items-center gap-3 rounded-[8px] px-3 py-2 text-left transition hover:bg-[var(--mx-group-fill)]"
+              className="group flex w-full items-center gap-2 rounded-[8px] px-3 py-2 transition hover:bg-[var(--mx-group-fill)]"
             >
-              <span
-                className={`tabular-nums w-6 shrink-0 text-center text-[12px] font-semibold ${
-                  isActive ? 'text-[var(--mx-accent)]' : 'text-[var(--mx-muted)]'
-                }`}
+              <button
+                type="button"
+                onClick={() => playFromIndex(rowIdx)}
+                className="flex min-w-0 flex-1 items-center gap-3 text-left"
               >
-                {rowIdx + 1}
-              </span>
-              <div className="flex h-[42px] w-[42px] shrink-0 items-center justify-center overflow-hidden rounded-[6px] bg-[var(--mx-group-fill)]">
-                {track.artworkUri ? (
-                  <img src={track.artworkUri} alt="" className="h-full w-full object-cover" />
-                ) : (
-                  <Music2 size={16} className="text-[var(--mx-muted)]" />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div
-                  className={`truncate text-[13.5px] ${
-                    isActive ? 'font-semibold text-[var(--mx-accent)]' : 'text-[var(--mx-text)]'
+                <span
+                  className={`tabular-nums w-6 shrink-0 text-center text-[12px] font-semibold ${
+                    isActive ? 'text-[var(--mx-accent)]' : 'text-[var(--mx-muted)]'
                   }`}
                 >
-                  {track.title}
+                  {rowIdx + 1}
+                </span>
+                <div className="flex h-[42px] w-[42px] shrink-0 items-center justify-center overflow-hidden rounded-[6px] bg-[var(--mx-group-fill)]">
+                  {track.artworkUri ? (
+                    <img src={track.artworkUri} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <Music2 size={16} className="text-[var(--mx-muted)]" />
+                  )}
                 </div>
-                <div className="truncate text-[11.5px] text-[var(--mx-muted)]">{track.artist}</div>
+                <div className="min-w-0 flex-1">
+                  <div
+                    className={`truncate text-[13.5px] ${
+                      isActive ? 'font-semibold text-[var(--mx-accent)]' : 'text-[var(--mx-text)]'
+                    }`}
+                  >
+                    {track.title}
+                  </div>
+                  <div className="truncate text-[11.5px] text-[var(--mx-muted)]">{track.artist}</div>
+                </div>
+                <div className="hidden max-w-[180px] truncate text-[12px] text-[var(--mx-muted)] sm:block">
+                  {track.album}
+                </div>
+                <span className="tabular-nums w-[42px] shrink-0 text-right text-[12px] text-[var(--mx-muted)]">
+                  {formatDuration(track.durationMs)}
+                </span>
+              </button>
+              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+                <button
+                  type="button"
+                  aria-label={isLiked ? '取消喜欢' : '喜欢歌曲'}
+                  onClick={() => void toggleTrackLike(track)}
+                  className={`flex h-7 w-7 items-center justify-center rounded-full ${
+                    isLiked ? 'text-[var(--mx-accent)]' : 'text-[var(--mx-muted)] hover:text-[var(--mx-text)]'
+                  }`}
+                >
+                  <Heart size={13} fill={isLiked ? 'currentColor' : 'none'} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="下一首播放"
+                  onClick={() => insertNextInQueue(track)}
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--mx-muted)] hover:text-[var(--mx-text)]"
+                >
+                  <ListPlus size={14} />
+                </button>
+                {canReorder && rowIdx > 0 && (
+                  <button
+                    type="button"
+                    aria-label="上移歌曲"
+                    onClick={() => void handleReorderTrack(rowIdx, -1)}
+                    className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--mx-muted)] hover:text-[var(--mx-text)]"
+                  >
+                    <ArrowUp size={13} />
+                  </button>
+                )}
+                {canReorder && rowIdx + 1 < detail.trackIds.length && (
+                  <button
+                    type="button"
+                    aria-label="下移歌曲"
+                    onClick={() => void handleReorderTrack(rowIdx, 1)}
+                    className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--mx-muted)] hover:text-[var(--mx-text)]"
+                  >
+                    <ArrowDown size={13} />
+                  </button>
+                )}
+                {canRemove && track.raw && (
+                  <button
+                    type="button"
+                    aria-label="从歌单移除"
+                    onClick={() => void handleRemoveTrack(track.raw!.trackId)}
+                    className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--mx-danger)]"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
               </div>
-              <div className="hidden max-w-[180px] truncate text-[12px] text-[var(--mx-muted)] sm:block">
-                {track.album}
-              </div>
-              <span className="tabular-nums w-[42px] shrink-0 text-right text-[12px] text-[var(--mx-muted)]">
-                {formatDuration(track.durationMs)}
-              </span>
-            </button>
+            </div>
           );
         })}
 

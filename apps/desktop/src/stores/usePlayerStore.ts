@@ -1,19 +1,26 @@
 import { create } from 'zustand';
 import {
+  appendToQueueIpc,
+  clearQueueIpc,
   cycleRepeatModeIpc,
   type EqualizerStateDto,
   fetchBootstrapState,
   fetchPlaybackState,
   getTrackLyricsIpc,
+  insertNextInQueueIpc,
   type InstalledSourceSummaryDto,
   type LyricsDocumentDto,
   nextTrackIpc,
   type PlaybackEngineStateDto,
   playTracksIpc,
   previousTrackIpc,
+  removeFromQueueIpc,
+  reorderQueueIpc,
   scanLocalFolderIpc,
   seekTrackIpc,
   setEqualizerIpc,
+  setPreferredQualityIpc,
+  setTrackLikedIpc,
   setVolumeIpc,
   type SourceSessionStateDto,
   subscribePlaybackState,
@@ -43,7 +50,7 @@ export type NavRoute =
 export type RightSidePanel = 'none' | 'lyrics' | 'queue';
 
 export interface DetailStackEntry {
-  kind: 'playlist' | 'album' | 'artist';
+  kind: 'playlist' | 'album' | 'artist' | 'podcast' | 'daily';
   providerId: string;
   contentId: string;
   title: string;
@@ -130,6 +137,10 @@ interface PlayerStore {
   repeatMode: 'off' | 'all' | 'one';
   equalizer: EqualizerStateDto;
   lyrics: LyricsDocumentDto;
+  likedTrackMap: Record<string, boolean>;
+  preferredQuality: string | null;
+  reportHistoryEnabled: boolean;
+  localRecentTracks: UiTrack[];
   scanningLocal: boolean;
   booting: boolean;
   error: string | null;
@@ -164,6 +175,15 @@ interface PlayerStore {
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   setEqualizer: (eq: EqualizerStateDto) => void;
+  insertNextInQueue: (track: UiTrack) => void;
+  appendToQueue: (track: UiTrack) => void;
+  removeFromQueue: (index: number) => void;
+  reorderQueue: (from: number, to: number) => void;
+  clearQueue: () => void;
+  setPreferredQuality: (quality: string | null) => void;
+  toggleReportHistory: () => void;
+  toggleTrackLike: (track: UiTrack) => Promise<void>;
+  setTrackLikedLocal: (key: string, liked: boolean) => void;
   setInstalledSources: (sources: InstalledSourceSummaryDto[]) => void;
   applySessionUpdate: (session: SourceSessionStateDto) => void;
   setLyrics: (doc: LyricsDocumentDto) => void;
@@ -230,6 +250,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => {
     repeatMode: 'off',
     equalizer: { enabled: false, gainsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
     lyrics: EMPTY_LYRICS,
+    likedTrackMap: {},
+    preferredQuality: null,
+    reportHistoryEnabled: preference('report-history', false),
+    localRecentTracks: [],
     scanningLocal: false,
     booting: true,
     error: null,
@@ -290,6 +314,14 @@ export const usePlayerStore = create<PlayerStore>((set, get) => {
         ...(state.error && state.error !== previous.error ? { error: state.error } : {}),
       });
       if (nextTrack?.id !== prevId) {
+        if (nextTrack && nextTrack.providerId === 'local') {
+          set((s) => ({
+            localRecentTracks: [
+              nextTrack,
+              ...s.localRecentTracks.filter((item) => item.id !== nextTrack.id),
+            ].slice(0, 50),
+          }));
+        }
         const request = ++lyricsRequest;
         set({ lyrics: EMPTY_LYRICS });
         if (nextTrack?.raw) {
@@ -347,6 +379,42 @@ export const usePlayerStore = create<PlayerStore>((set, get) => {
     toggleShuffle: () => { void runPlayback(toggleShuffleIpc); },
     cycleRepeat: () => { void runPlayback(cycleRepeatModeIpc); },
     setEqualizer: (eq) => { void runPlayback(() => setEqualizerIpc(eq)); },
+    insertNextInQueue: (track) => {
+      if (track.raw) void runPlayback(() => insertNextInQueueIpc(track.raw!));
+    },
+    appendToQueue: (track) => {
+      if (track.raw) void runPlayback(() => appendToQueueIpc(track.raw!));
+    },
+    removeFromQueue: (index) => { void runPlayback(() => removeFromQueueIpc(index)); },
+    reorderQueue: (from, to) => { void runPlayback(() => reorderQueueIpc(from, to)); },
+    clearQueue: () => { void runPlayback(clearQueueIpc); },
+    setPreferredQuality: (quality) => {
+      set({ preferredQuality: quality });
+      void setPreferredQualityIpc(quality).catch((err) => get().reportError(err));
+    },
+    toggleReportHistory: () => {
+      const next = !get().reportHistoryEnabled;
+      savePreference('report-history', next);
+      set({ reportHistoryEnabled: next });
+    },
+    setTrackLikedLocal: (key, liked) => set((s) => ({
+      likedTrackMap: { ...s.likedTrackMap, [key]: liked },
+    })),
+    toggleTrackLike: async (track) => {
+      if (!track.raw || track.providerId === 'local') return;
+      const key = track.id;
+      const prev = Boolean(get().likedTrackMap[key]);
+      const next = !prev;
+      // 乐观更新并在服务端失败时严格回滚。
+      set((s) => ({ likedTrackMap: { ...s.likedTrackMap, [key]: next } }));
+      try {
+        const confirmed = await setTrackLikedIpc(track.providerId, track.raw.trackId, next);
+        set((s) => ({ likedTrackMap: { ...s.likedTrackMap, [key]: confirmed } }));
+      } catch (err) {
+        set((s) => ({ likedTrackMap: { ...s.likedTrackMap, [key]: prev } }));
+        get().reportError(err);
+      }
+    },
     setInstalledSources: (installedSources) => set((s) => ({
       installedSources,
       activeSource: installedSources.some((source) => source.enabled && source.providerId === s.activeSource)
@@ -367,7 +435,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => {
       return {
         sessions: next,
         ...(accountChanged
-          ? { detailStack: s.detailStack.filter((d) => d.providerId !== session.providerId) }
+          ? {
+              detailStack: s.detailStack.filter((d) => d.providerId !== session.providerId),
+              likedTrackMap: {},
+            }
           : {}),
       };
     }),
