@@ -4,6 +4,8 @@
 //! to `(package_id, namespace)` via AAD so secrets cannot be transplanted across plugins.
 
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::path::Path;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -35,6 +37,37 @@ pub struct PluginVault {
 }
 
 impl PluginVault {
+    /// 以用户私有文件保存随机主密钥，避免从公开目录名推导凭据密钥。
+    pub fn open(path: &Path) -> std::io::Result<Self> {
+        let mut master_key = [0u8; 32];
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(path) {
+            Ok(mut file) => {
+                rand::thread_rng().fill_bytes(&mut master_key);
+                file.write_all(&master_key)?;
+                file.sync_all()?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                std::fs::File::open(path)?.read_exact(&mut master_key)?;
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(Self { master_key })
+    }
+
+    /// Creates an in-memory ephemeral vault when secure persistent key storage is unavailable.
+    pub fn ephemeral() -> Self {
+        let mut master_key = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut master_key);
+        Self { master_key }
+    }
+
     /// Derives a 256-bit vault key from a host-owned seed bytes buffer.
     pub fn from_seed(seed: &[u8]) -> Self {
         let digest = Sha256::digest(seed);
@@ -49,6 +82,45 @@ impl PluginVault {
         namespace: &str,
         map: &BTreeMap<String, String>,
     ) -> Result<Vec<u8>, VaultError> {
+        self.encrypt_with_aad(&format!("{package_id}:{namespace}"), map)
+    }
+
+    /// Encrypts a map bound to `(package_id, namespace, account_scope)` via AEAD AAD so
+    /// credentials cannot be transplanted across plugins OR across accounts.
+    pub fn encrypt_scoped_map(
+        &self,
+        package_id: &str,
+        namespace: &str,
+        account_scope: &str,
+        map: &BTreeMap<String, String>,
+    ) -> Result<Vec<u8>, VaultError> {
+        self.encrypt_with_aad(&format!("{package_id}:{namespace}:{account_scope}"), map)
+    }
+
+    pub fn decrypt_map(
+        &self,
+        package_id: &str,
+        namespace: &str,
+        blob: &[u8],
+    ) -> Result<BTreeMap<String, String>, VaultError> {
+        self.decrypt_with_aad(&format!("{package_id}:{namespace}"), blob)
+    }
+
+    pub fn decrypt_scoped_map(
+        &self,
+        package_id: &str,
+        namespace: &str,
+        account_scope: &str,
+        blob: &[u8],
+    ) -> Result<BTreeMap<String, String>, VaultError> {
+        self.decrypt_with_aad(&format!("{package_id}:{namespace}:{account_scope}"), blob)
+    }
+
+    fn encrypt_with_aad(
+        &self,
+        aad: &str,
+        map: &BTreeMap<String, String>,
+    ) -> Result<Vec<u8>, VaultError> {
         if map.len() > MAX_STORAGE_KEYS {
             return Err(VaultError::TooManyKeys(map.len()));
         }
@@ -61,7 +133,6 @@ impl PluginVault {
         let mut nonce_bytes = [0u8; NONCE_LEN];
         rand::thread_rng().fill_bytes(&mut nonce_bytes);
         let nonce = Nonce::from_slice(&nonce_bytes);
-        let aad = format!("{package_id}:{namespace}");
 
         let ciphertext = cipher
             .encrypt(
@@ -79,10 +150,9 @@ impl PluginVault {
         Ok(out)
     }
 
-    pub fn decrypt_map(
+    fn decrypt_with_aad(
         &self,
-        package_id: &str,
-        namespace: &str,
+        aad: &str,
         blob: &[u8],
     ) -> Result<BTreeMap<String, String>, VaultError> {
         if blob.len() <= NONCE_LEN {
@@ -91,7 +161,6 @@ impl PluginVault {
         let (nonce_bytes, ciphertext) = blob.split_at(NONCE_LEN);
         let cipher = Aes256Gcm::new((&self.master_key).into());
         let nonce = Nonce::from_slice(nonce_bytes);
-        let aad = format!("{package_id}:{namespace}");
 
         let plaintext = cipher
             .decrypt(
@@ -128,6 +197,39 @@ mod tests {
         // Transplanting ciphertext to another package ID MUST fail authentication
         assert_eq!(
             vault.decrypt_map("org.evil.plugin", "storage", &blob),
+            Err(VaultError::DecryptFailed)
+        );
+    }
+
+    #[test]
+    fn scoped_aad_prevents_cross_account_transplantation_and_detects_corruption() {
+        let vault = PluginVault::ephemeral();
+        let mut map = BTreeMap::new();
+        map.insert("cookie".to_owned(), "MUSIC_U=account_a".to_owned());
+
+        let blob = vault
+            .encrypt_scoped_map("org.meilox.source.netease", "session", "acct:1001", &map)
+            .expect("encrypt scoped");
+        assert_eq!(
+            vault
+                .decrypt_scoped_map("org.meilox.source.netease", "session", "acct:1001", &blob)
+                .expect("decrypt own account"),
+            map
+        );
+        assert_eq!(
+            vault.decrypt_scoped_map("org.meilox.source.netease", "session", "acct:2002", &blob),
+            Err(VaultError::DecryptFailed)
+        );
+        let mut corrupted = blob;
+        let last = corrupted.len() - 1;
+        corrupted[last] ^= 0xFF;
+        assert_eq!(
+            vault.decrypt_scoped_map(
+                "org.meilox.source.netease",
+                "session",
+                "acct:1001",
+                &corrupted
+            ),
             Err(VaultError::DecryptFailed)
         );
     }

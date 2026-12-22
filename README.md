@@ -68,6 +68,7 @@ apps/desktop (Tauri v2 + React 19 + TS + Tailwind v4 + WebGL2)
 ```
 
 更多工程与协议文档：
+- [AI 开发交接与执行计划](docs/README.md)（网易云登录、个人音乐库、MeloX Desktop 原版复刻及实机验收）
 - [系统架构总览](docs/architecture/system-overview.md)
 - [AI 协作与开发规范 (AGENTS.md)](AGENTS.md)
 - [架构决策记录 (ADRs)](docs/adr/0001-tech-stack-tauri-rust.md)
@@ -105,8 +106,11 @@ pnpm install
 # 运行核心引擎测试、类型检查与插件协议一致性验证
 ./scripts/verify-all.sh
 
-# 启动桌面端热更新开发模式
+# 仅启动前端预览
 pnpm dev
+
+# 启动带 Rust IPC 的 Tauri 桌面开发模式
+pnpm dev:tauri
 
 # 构建 Linux .deb 与 .AppImage 安装包
 ./scripts/package-linux.sh
@@ -118,7 +122,7 @@ MeiloX-Linux 的产品方向、插件规范、视觉语言与歌词体验深受�
 
 - [MeiloX](https://github.com/MeiloX/MeiloX)：上游 Android 版本、多音源 `.meisource` 插件架构与规范；
 - [Mei](https://github.com/ljyh223/Mei)：上游基础音乐客户端理念；
-- [MeloX](https://github.com/youshen2/MeloX)：iOS 端参考设计与产品方向；
+- [MeloX](https://github.com/youshen2/MeloX) 的 MeloXDesktop 是 Linux 客户端的桌面界面与交互复刻基准。
 - [Glasmio](https://github.com/NEORUAA/Glasmio)：Apple Liquid Glass 材质与弹簧动效设计参考；
 - [amll-ttml-db](https://github.com/Steve-xmh/amll-ttml-db)：高质量逐字歌词数据与格式规范；
 - [Tauri](https://github.com/tauri-apps/tauri)、[QuickJS](https://bellard.org/quickjs/) 与 [Symphonia](https://github.com/pdeljanov/Symphonia)：轻量级跨平台桌面、脚本沙箱与纯 Rust 音频解码基石。

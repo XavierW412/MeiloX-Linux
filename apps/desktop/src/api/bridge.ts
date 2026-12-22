@@ -39,6 +39,26 @@ export interface PlaybackEngineStateDto {
   shuffleEnabled: boolean;
   volume: number;
   equalizer: EqualizerStateDto;
+  error?: string | null;
+}
+
+export type SourceInstallOrigin = 'official_registry' | 'local_file' | 'unknown';
+
+export interface SourcePermissionsSnapshotDto {
+  network: string[];
+  storage: boolean;
+  effects: string[];
+  nativeSdks: string[];
+}
+
+export interface SourcePermissionDiffDto {
+  addedNetwork: string[];
+  removedNetwork: string[];
+  addedEffects: string[];
+  removedEffects: string[];
+  addedNativeSdks: string[];
+  removedNativeSdks: string[];
+  storageChanged?: [boolean, boolean] | null;
 }
 
 export interface InstalledSourceSummaryDto {
@@ -52,6 +72,56 @@ export interface InstalledSourceSummaryDto {
   capabilities: string[];
   networkGrants: string[];
   sha256: string;
+  sourceRevision?: number;
+  storagePermission?: boolean;
+  effectGrants?: string[];
+  nativeSdkGrants?: string[];
+  installOrigin?: SourceInstallOrigin;
+  repository?: string;
+}
+
+export interface SourceInstallPreviewDto {
+  packageId: string;
+  providerId: string;
+  name: string;
+  author: string;
+  version: string;
+  apiVersion: number;
+  sha256: string;
+  origin: SourceInstallOrigin;
+  repository?: string;
+  permissions: SourcePermissionsSnapshotDto;
+  existingVersion?: string;
+  existingSha256?: string;
+  permissionDiff: SourcePermissionDiffDto;
+  requiresPermissionApproval: boolean;
+  alreadyInstalledSameHash: boolean;
+}
+
+export type EnsureSourceStatus =
+  | 'ready'
+  | 'disabled'
+  | 'needs_approval'
+  | 'offline'
+  | 'corrupt_package'
+  | 'failed';
+
+export type EnsureSourceAction =
+  | 'enable'
+  | 'approve_and_install'
+  | 'retry'
+  | 'import_offline_file'
+  | 'continue_local';
+
+export interface EnsureSourceOutcomeDto {
+  status: EnsureSourceStatus;
+  packageId: string;
+  providerId: string;
+  installed?: InstalledSourceSummaryDto | null;
+  preview?: SourceInstallPreviewDto | null;
+  message: string;
+  availableActions: EnsureSourceAction[];
+  installedSources: InstalledSourceSummaryDto[];
 }
 
 export interface LyricSyllableDto {
@@ -77,6 +147,109 @@ export interface LyricsDocumentDto {
   lines: LyricLineDto[];
 }
 
+export type VaultKeyMode = 'secret_service' | 'private_key_file' | 'ephemeral_session_only';
+
+export type SessionStatus = 'logged_out' | 'authenticated' | 'offline_pending' | 'expired';
+
+export interface AccountSummaryDto {
+  accountId: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  sessionType?: string | null;
+}
+
+export interface SourceSessionStateDto {
+  packageId: string;
+  providerId: string;
+  status: SessionStatus;
+  account?: AccountSummaryDto | null;
+  sessionEpoch: number;
+  sourceRevision: number;
+  verifiedAtUnix?: number | null;
+  vaultMode: VaultKeyMode;
+  errorMessage?: string | null;
+}
+
+export interface QrMatrixDto {
+  size: number;
+  svgPath: string;
+}
+
+export type QrLoginStage =
+  | 'idle'
+  | 'fetching_key'
+  | 'waiting_scan'
+  | 'waiting_confirm'
+  | 'verifying'
+  | 'authenticated'
+  | 'expired'
+  | 'cancelled'
+  | 'error';
+
+export interface QrLoginSnapshotDto {
+  attemptId: number;
+  packageId: string;
+  stage: QrLoginStage;
+  qrMatrix?: QrMatrixDto | null;
+  expiresAtMs?: number | null;
+  message: string;
+  retryable: boolean;
+  account?: AccountSummaryDto | null;
+}
+
+export interface PlaylistSummaryDto {
+  providerId: string;
+  playlistId: string;
+  title: string;
+  artworkUri?: string | null;
+  creatorName?: string | null;
+  trackCount?: number | null;
+  description?: string | null;
+  playCount?: number | null;
+  editableActions: string[];
+  isLikedPlaylist: boolean;
+}
+
+export interface PlaylistPageDto {
+  items: PlaylistSummaryDto[];
+  hasMore: boolean;
+  nextCursor?: string | null;
+  nextOffset: number;
+  paginationWarning?: string | null;
+}
+
+export interface TrackPageDto {
+  items: TrackDto[];
+  trackIds: string[];
+  totalCount?: number | null;
+  hasMore: boolean;
+  nextCursor?: string | null;
+  nextOffset: number;
+  playlist?: PlaylistSummaryDto | null;
+  paginationWarning?: string | null;
+}
+
+export interface PlaylistDetailSnapshotDto {
+  playlist: PlaylistSummaryDto;
+  trackIds: string[];
+  tracks: Array<TrackDto | null>;
+  unavailableIndices: number[];
+  supportsCatalogBatch: boolean;
+  catalogBatchSize: number;
+  hasMorePagedTracks: boolean;
+  nextCursor?: string | null;
+}
+
+export interface HydratedTrackSliceDto {
+  offset: number;
+  tracks: Array<TrackDto | null>;
+  unavailableIndices: number[];
+  hasMore: boolean;
+  nextCursor?: string | null;
+  nextOffset: number;
+  paginationWarning?: string | null;
+}
+
 export interface BootstrapPayloadDto {
   platform: {
     os: string;
@@ -89,6 +262,8 @@ export interface BootstrapPayloadDto {
   localFolders: string[];
   localTracks: TrackDto[];
   installedSources: InstalledSourceSummaryDto[];
+  sessions?: SourceSessionStateDto[];
+  stateSeq?: number;
 }
 
 export interface RegistrySourceEntryDto {
@@ -112,6 +287,11 @@ export function isTauriRuntime(): boolean {
 export async function fetchBootstrapState(): Promise<BootstrapPayloadDto | null> {
   if (!isTauriRuntime()) return null;
   return invoke<BootstrapPayloadDto>('get_bootstrap_state');
+}
+
+export async function fetchPlaybackState(): Promise<PlaybackEngineStateDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<PlaybackEngineStateDto>('get_playback_state');
 }
 
 export async function scanLocalFolderIpc(folder: string): Promise<TrackDto[]> {
@@ -183,9 +363,181 @@ export async function subscribePlaybackState(
   });
 }
 
+export async function subscribeSessionState(
+  handler: (session: SourceSessionStateDto) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<SourceSessionStateDto>('session-changed', (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeLoginState(
+  handler: (snapshot: QrLoginSnapshotDto) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<QrLoginSnapshotDto>('login-changed', (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function startQrLoginIpc(packageId: string): Promise<QrLoginSnapshotDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<QrLoginSnapshotDto>('start_qr_login', { packageId });
+}
+
+export async function cancelQrLoginIpc(): Promise<QrLoginSnapshotDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<QrLoginSnapshotDto | null>('cancel_qr_login');
+}
+
+export async function getQrLoginStateIpc(packageId: string): Promise<QrLoginSnapshotDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<QrLoginSnapshotDto>('get_qr_login_state', { packageId });
+}
+
+export async function startWebLoginIpc(packageId: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string>('start_web_login', { packageId });
+}
+
+export async function cancelWebLoginIpc(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('cancel_web_login');
+}
+
+export async function listLikedTracksIpc(params: {
+  providerId: string;
+  offset?: number;
+  limit?: number;
+  cursor?: string | null;
+  refresh?: boolean;
+}): Promise<TrackPageDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<TrackPageDto>('list_liked_tracks', {
+    providerId: params.providerId,
+    offset: params.offset ?? 0,
+    limit: params.limit ?? 30,
+    cursor: params.cursor ?? null,
+    refresh: params.refresh ?? false,
+  });
+}
+
+export async function listUserPlaylistsIpc(params: {
+  providerId: string;
+  kind: 'created' | 'saved';
+  offset?: number;
+  limit?: number;
+  cursor?: string | null;
+  refresh?: boolean;
+}): Promise<PlaylistPageDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<PlaylistPageDto>('list_user_playlists', {
+    providerId: params.providerId,
+    kind: params.kind,
+    offset: params.offset ?? 0,
+    limit: params.limit ?? 30,
+    cursor: params.cursor ?? null,
+    refresh: params.refresh ?? false,
+  });
+}
+
+export async function getPlaylistDetailIpc(
+  providerId: string,
+  playlistId: string,
+  metadataLimit = 30,
+): Promise<PlaylistDetailSnapshotDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<PlaylistDetailSnapshotDto>('get_playlist_detail', {
+    providerId,
+    playlistId,
+    metadataLimit,
+  });
+}
+
+export async function hydratePlaylistTracksIpc(params: {
+  providerId: string;
+  playlistId?: string | null;
+  trackIds: string[];
+  offset: number;
+  limit?: number;
+  cursor?: string | null;
+}): Promise<HydratedTrackSliceDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<HydratedTrackSliceDto>('hydrate_playlist_tracks', {
+    providerId: params.providerId,
+    playlistId: params.playlistId ?? null,
+    trackIds: params.trackIds,
+    offset: params.offset,
+    limit: params.limit ?? 30,
+    cursor: params.cursor ?? null,
+  });
+}
+
+export async function listAccountSessionsIpc(): Promise<SourceSessionStateDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SourceSessionStateDto[]>('list_account_sessions');
+}
+
+export async function logoutSourceAccountIpc(
+  packageId: string,
+): Promise<SourceSessionStateDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<SourceSessionStateDto>('logout_source_account', { packageId });
+}
+
+export async function recheckSourceSessionIpc(
+  packageId: string,
+): Promise<SourceSessionStateDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<SourceSessionStateDto>('recheck_source_session', { packageId });
+}
+
 export async function fetchRegistryIndexIpc(): Promise<RegistryIndexDto | null> {
   if (!isTauriRuntime()) return null;
   return invoke<RegistryIndexDto>('fetch_registry_index');
+}
+
+export async function ensureOfficialSourceIpc(
+  packageId: string,
+  approveSha256?: string,
+  forceCheckUpdate?: boolean,
+): Promise<EnsureSourceOutcomeDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<EnsureSourceOutcomeDto>('ensure_official_source', {
+    packageId,
+    approveSha256: approveSha256 ?? null,
+    forceCheckUpdate: forceCheckUpdate ?? false,
+  });
+}
+
+export async function previewMeisourceFileIpc(
+  path: string,
+): Promise<SourceInstallPreviewDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<SourceInstallPreviewDto>('preview_meisource_file', { path });
+}
+
+export async function commitStagedSourceIpc(
+  packageId: string,
+  expectedSha256: string,
+): Promise<InstalledSourceSummaryDto[] | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<InstalledSourceSummaryDto[]>('commit_staged_source', {
+    packageId,
+    expectedSha256,
+  });
+}
+
+export async function selectSourceInstanceIpc(
+  providerId: string,
+  packageId: string,
+): Promise<InstalledSourceSummaryDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<InstalledSourceSummaryDto>('select_source_instance', {
+    providerId,
+    packageId,
+  });
 }
 
 export async function installRegistrySourceIpc(
@@ -225,13 +577,21 @@ export async function searchSourceIpc(
   return invoke<TrackDto[]>('search_source', { providerId, query });
 }
 
-export async function openPluginWebAuthIpc(
-  packageId: string,
-  url: string,
-  title: string,
-): Promise<void> {
+export interface PluginConfigFieldDto { key: string; label: string; secret: boolean; required: boolean }
+
+export async function getPluginConfigFieldsIpc(packageId: string): Promise<PluginConfigFieldDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke('get_plugin_config_fields', { packageId });
+}
+
+export async function updatePluginConfigIpc(packageId: string, changes: Record<string, string>): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke('open_plugin_web_auth', { packageId, url, title });
+  return invoke('update_plugin_config', { packageId, changes });
+}
+
+export async function chooseMusicPathIpc(directory: boolean): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke('choose_music_path', { directory });
 }
 
 export async function toggleDesktopLyricsIpc(): Promise<boolean> {

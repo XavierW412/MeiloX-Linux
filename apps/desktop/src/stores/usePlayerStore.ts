@@ -3,6 +3,7 @@ import {
   cycleRepeatModeIpc,
   type EqualizerStateDto,
   fetchBootstrapState,
+  fetchPlaybackState,
   getTrackLyricsIpc,
   type InstalledSourceSummaryDto,
   type LyricsDocumentDto,
@@ -14,23 +15,40 @@ import {
   seekTrackIpc,
   setEqualizerIpc,
   setVolumeIpc,
+  type SourceSessionStateDto,
   subscribePlaybackState,
+  subscribeSessionState,
   togglePlayPauseIpc,
   toggleShuffleIpc,
   type TrackDto,
 } from '../api/bridge';
 
 export type NavRoute =
+  | 'search'
   | 'home'
   | 'discover'
-  | 'library'
-  | 'songs'
+  | 'radio'
+  | 'liked'
   | 'playlists'
   | 'albums'
-  | 'downloads'
+  | 'artists'
+  | 'podcasts'
   | 'local'
+  | 'downloads'
+  | 'cloud'
+  | 'recent'
   | 'sources'
   | 'settings';
+
+export type RightSidePanel = 'none' | 'lyrics' | 'queue';
+
+export interface DetailStackEntry {
+  kind: 'playlist' | 'album' | 'artist';
+  providerId: string;
+  contentId: string;
+  title: string;
+  artworkUri?: string;
+}
 
 export interface UiTrack {
   id: string;
@@ -77,119 +95,34 @@ export function dtoToUiTrack(dto: TrackDto): UiTrack {
   };
 }
 
-export const DEMO_TRACKS: UiTrack[] = [
-  {
-    id: 'local:snow-illusion',
-    providerId: 'local',
-    title: '雪幻ティルナノーグ',
-    artist: 'Yonder Voice, 瑶山百霊',
-    album: '雪幻ティルナノーグ',
-    durationMs: 333_000,
-    quality: '无损 FLAC',
-    palette: PALETTES[0],
-  },
-  {
-    id: 'local:liquid-horizon',
-    providerId: 'local',
-    title: 'Liquid Horizon (Acoustic)',
-    artist: 'MeiloX Reference Ensemble',
-    album: 'Glass & Air',
-    durationMs: 248_000,
-    quality: 'Hi-Res 24bit/96kHz',
-    palette: PALETTES[1],
-  },
-  {
-    id: 'local:aurora-fm',
-    providerId: 'local',
-    title: 'Midnight Wayland',
-    artist: 'PipeWire Sessions',
-    album: 'Ubuntu Nightscape',
-    durationMs: 215_000,
-    quality: 'FLAC 16bit/44.1kHz',
-    palette: PALETTES[2],
-  },
-];
-
-export const DEFAULT_DEMO_LYRICS: LyricsDocumentDto = {
-  sourceName: 'demo-amll-ttml',
-  isWordByWord: true,
-  offsetMs: 0,
-  lines: [
-    {
-      startMs: 12_000,
-      endMs: 25_000,
-      text: '風 原初のどよめき',
-      translation: '风 发出最原始的响声',
-      romanization: 'ka ze  ge n sho no do yo me ki',
-      voice: 'main',
-      syllables: [
-        { startMs: 12_000, durationMs: 2_500, text: '風 ' },
-        { startMs: 14_500, durationMs: 3_500, text: '原初の' },
-        { startMs: 18_000, durationMs: 5_000, text: 'どよめき' },
-      ],
-    },
-    {
-      startMs: 26_000,
-      endMs: 40_000,
-      text: '遥かティルナノーグ',
-      translation: '遥远的梦幻岛',
-      romanization: 'ha ru ka ti ru na no o gu',
-      voice: 'main',
-      syllables: [
-        { startMs: 26_000, durationMs: 4_000, text: '遥か' },
-        { startMs: 30_000, durationMs: 4_500, text: 'ティル' },
-        { startMs: 34_500, durationMs: 5_500, text: 'ナノーグ' },
-      ],
-    },
-    {
-      startMs: 44_000,
-      endMs: 57_000,
-      text: '青い雫 瞳に舞う雪',
-      translation: '蓝色的水滴 瞳孔中雪花飞舞',
-      romanization: 'a o i shi zu ku  hi to mi ni ma u yu ki',
-      voice: 'main',
-      syllables: [
-        { startMs: 44_000, durationMs: 3_500, text: '青い雫 ' },
-        { startMs: 47_500, durationMs: 4_000, text: '瞳に' },
-        { startMs: 51_500, durationMs: 4_500, text: '舞う雪' },
-      ],
-    },
-    {
-      startMs: 58_000,
-      endMs: 72_000,
-      text: '悴む両手で拭えるはずもない',
-      translation: '无法用冻僵的双手擦拭',
-      romanization: 'ka ji ka mu ryo u te de nu gu e ru ha zu mo na i',
-      voice: 'main',
-      syllables: [],
-    },
-    {
-      startMs: 74_000,
-      endMs: 88_000,
-      text: '約束の春は まだ遠いまほろば',
-      translation: '约定的春天还在遥远的仙境中',
-      romanization: 'ya ku so ku no ha ru ha  ma da to o i ma ho ro ba',
-      voice: 'main',
-      syllables: [],
-    },
-  ],
+export const EMPTY_LYRICS: LyricsDocumentDto = {
+  sourceName: '', isWordByWord: false, offsetMs: 0, lines: [],
 };
 
 interface PlayerStore {
   route: NavRoute;
+  detailStack: DetailStackEntry[];
+  returnRouteAfterLogin: NavRoute | null;
+  accountModalOpen: boolean;
+  loginModalOpen: boolean;
+  sidePanel: RightSidePanel;
   sidebarCollapsed: boolean;
   darkMode: boolean;
   reduceTransparency: boolean;
   fullscreenOpen: boolean;
+  fullscreenPanel: 'lyrics' | 'queue';
   activeSource: string;
   searchQuery: string;
   platformSummary: string;
   localFolders: string[];
   localTracks: UiTrack[];
   installedSources: InstalledSourceSummaryDto[];
+  sessions: SourceSessionStateDto[];
+  stateSeq: number;
   tracks: UiTrack[];
   currentIndex: number;
   isPlaying: boolean;
+  isLoading: boolean;
   positionMs: number;
   energy: number;
   volume: number;
@@ -198,14 +131,27 @@ interface PlayerStore {
   equalizer: EqualizerStateDto;
   lyrics: LyricsDocumentDto;
   scanningLocal: boolean;
+  booting: boolean;
+  error: string | null;
+  busyPlayback: boolean;
+  clearError: () => void;
+  reportError: (error: unknown) => void;
   hydrateFromCore: () => Promise<() => void>;
   applyCorePlayback: (state: PlaybackEngineStateDto) => void;
   scanLocalFolder: (folder: string) => Promise<void>;
   setRoute: (route: NavRoute) => void;
+  pushDetail: (entry: DetailStackEntry) => void;
+  popDetail: () => void;
+  clearDetails: () => void;
+  setAccountModalOpen: (open: boolean) => void;
+  openLoginModal: (returnRoute?: NavRoute) => void;
+  closeLoginModal: () => void;
+  toggleSidePanel: (panel: 'lyrics' | 'queue') => void;
+  closeSidePanel: () => void;
   toggleSidebar: () => void;
   toggleDarkMode: () => void;
   toggleReduceTransparency: () => void;
-  setFullscreenOpen: (open: boolean) => void;
+  setFullscreenOpen: (open: boolean, panel?: 'lyrics' | 'queue') => void;
   setActiveSource: (source: string) => void;
   setSearchQuery: (q: string) => void;
   playTrackList: (list: UiTrack[], index: number) => void;
@@ -219,189 +165,212 @@ interface PlayerStore {
   cycleRepeat: () => void;
   setEqualizer: (eq: EqualizerStateDto) => void;
   setInstalledSources: (sources: InstalledSourceSummaryDto[]) => void;
+  applySessionUpdate: (session: SourceSessionStateDto) => void;
   setLyrics: (doc: LyricsDocumentDto) => void;
 }
 
-export const usePlayerStore = create<PlayerStore>((set, get) => ({
-  route: 'home',
-  sidebarCollapsed: false,
-  darkMode: false,
-  reduceTransparency: false,
-  fullscreenOpen: false,
-  activeSource: 'local',
-  searchQuery: '',
-  platformSummary: 'Linux · MPRIS2 Ready',
-  localFolders: [],
-  localTracks: [],
-  installedSources: [],
-  tracks: DEMO_TRACKS,
-  currentIndex: 0,
-  isPlaying: false,
-  positionMs: 38_000,
-  energy: 0,
-  volume: 0.85,
-  shuffle: false,
-  repeatMode: 'all',
-  equalizer: { enabled: false, gainsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
-  lyrics: DEFAULT_DEMO_LYRICS,
-  scanningLocal: false,
+function preference(key: string, fallback: boolean): boolean {
+  try {
+    const value = localStorage.getItem(`meilox.${key}`);
+    return value === null ? fallback : value === 'true';
+  } catch { return fallback; }
+}
 
-  hydrateFromCore: async () => {
-    const boot = await fetchBootstrapState();
-    if (boot) {
-      const localTracks = boot.localTracks.map(dtoToUiTrack);
-      set({
-        platformSummary: `${boot.platform.os} (${boot.platform.session})${
-          boot.platform.supportsMpris2 ? ' · MPRIS2' : ''
-        }`,
-        localFolders: boot.localFolders,
-        localTracks,
-        installedSources: boot.installedSources,
-      });
-      if (boot.playback.queue.length > 0) {
-        get().applyCorePlayback(boot.playback);
-      } else if (localTracks.length > 0) {
-        set({ tracks: localTracks, currentIndex: 0 });
-      }
-    }
-    return subscribePlaybackState((state) => {
-      get().applyCorePlayback(state);
-    });
-  },
+function savePreference(key: string, value: boolean) {
+  try { localStorage.setItem(`meilox.${key}`, String(value)); } catch { /* 当前会话仍可使用 */ }
+}
 
-  applyCorePlayback: (state) => {
-    const prevId = get().tracks[get().currentIndex]?.id;
-    const queue = state.queue.length > 0 ? state.queue.map(dtoToUiTrack) : get().tracks;
-    const idx = state.currentIndex ?? 0;
-    set({
-      tracks: queue,
-      currentIndex: idx,
-      isPlaying: state.status === 'playing',
-      positionMs: state.positionMs,
-      energy: state.energy,
-      volume: state.volume,
-      shuffle: state.shuffleEnabled,
-      repeatMode: state.repeatMode,
-      equalizer: state.equalizer,
-    });
-    const nextTrack = queue[idx];
-    if (nextTrack?.raw && nextTrack.id !== prevId) {
-      void getTrackLyricsIpc(nextTrack.raw).then((doc) => {
-        if (doc && doc.lines.length > 0) {
-          set({ lyrics: doc });
-        }
-      });
-    }
-  },
-
-  scanLocalFolder: async (folder) => {
-    if (!folder.trim()) return;
-    set({ scanningLocal: true });
+export const usePlayerStore = create<PlayerStore>((set, get) => {
+  let lyricsRequest = 0;
+  // 播放控制只提交用户意图，最终状态由 Rust 返回或事件同步。
+  const runPlayback = async (action: () => Promise<PlaybackEngineStateDto | null>) => {
+    set({ busyPlayback: true, error: null });
     try {
-      const dtos = await scanLocalFolderIpc(folder.trim());
-      const uiTracks = dtos.map(dtoToUiTrack);
-      set((s) => ({
-        localFolders: s.localFolders.includes(folder.trim())
-          ? s.localFolders
-          : [...s.localFolders, folder.trim()],
-        localTracks: uiTracks,
-        scanningLocal: false,
-      }));
-    } catch {
-      set({ scanningLocal: false });
+      const state = await action();
+      if (state) get().applyCorePlayback(state);
+    } catch (error) {
+      try {
+        const state = await fetchPlaybackState();
+        if (state) get().applyCorePlayback(state);
+      } catch { /* 保留原操作错误 */ }
+      get().reportError(error);
+    } finally {
+      set({ busyPlayback: false });
     }
-  },
+  };
 
-  setRoute: (route) => set({ route }),
-  toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
-  toggleDarkMode: () => set((s) => ({ darkMode: !s.darkMode })),
-  toggleReduceTransparency: () => set((s) => ({ reduceTransparency: !s.reduceTransparency })),
-  setFullscreenOpen: (open) => set({ fullscreenOpen: open }),
-  setActiveSource: (activeSource) => set({ activeSource }),
-  setSearchQuery: (searchQuery) => set({ searchQuery }),
+  return {
+    route: 'home',
+    detailStack: [],
+    returnRouteAfterLogin: null,
+    accountModalOpen: false,
+    loginModalOpen: false,
+    sidePanel: 'none',
+    sidebarCollapsed: false,
+    darkMode: preference('dark', typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: dark)').matches),
+    reduceTransparency: preference('reduce-transparency', false),
+    fullscreenOpen: false,
+    fullscreenPanel: 'lyrics',
+    activeSource: 'local',
+    searchQuery: '',
+    platformSummary: 'Linux',
+    localFolders: [],
+    localTracks: [],
+    installedSources: [],
+    sessions: [],
+    stateSeq: 0,
+    tracks: [],
+    currentIndex: -1,
+    isPlaying: false,
+    isLoading: false,
+    positionMs: 0,
+    energy: 0,
+    volume: 0.85,
+    shuffle: false,
+    repeatMode: 'off',
+    equalizer: { enabled: false, gainsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    lyrics: EMPTY_LYRICS,
+    scanningLocal: false,
+    booting: true,
+    error: null,
+    busyPlayback: false,
+    clearError: () => set({ error: null }),
+    reportError: (error) => set({ error: error instanceof Error ? error.message : String(error) }),
 
-  playTrackList: (list, index) => {
-    set({ tracks: list, currentIndex: index, positionMs: 0, isPlaying: true });
-    const rawList = list.map((t) => t.raw).filter((t): t is TrackDto => Boolean(t));
-    if (rawList.length === list.length && rawList.length > 0) {
-      void playTracksIpc(rawList, index).then((st) => {
-        if (st) get().applyCorePlayback(st);
+    hydrateFromCore: async () => {
+      try {
+        // 先注册事件监听再取引导快照，避免初始化窗口期丢失会话或播放事件。
+        const unlistenPlayback = await subscribePlaybackState((state) => get().applyCorePlayback(state));
+        const unlistenSession = await subscribeSessionState((session) => get().applySessionUpdate(session));
+        const boot = await fetchBootstrapState();
+        if (boot) {
+          set((prev) => ({
+            platformSummary: `${boot.platform.os} (${boot.platform.session})`,
+            localFolders: boot.localFolders,
+            localTracks: boot.localTracks.map(dtoToUiTrack),
+            installedSources: boot.installedSources,
+            sessions: boot.sessions ?? prev.sessions,
+            stateSeq: Math.max(prev.stateSeq, boot.stateSeq ?? 0),
+          }));
+          get().applyCorePlayback(boot.playback);
+        }
+        return () => {
+          unlistenPlayback();
+          unlistenSession();
+        };
+      } catch (error) {
+        get().reportError(error);
+        return () => {};
+      } finally {
+        set({ booting: false });
+      }
+    },
+
+    applyCorePlayback: (state) => {
+      const previous = get();
+      const prevId = previous.tracks[previous.currentIndex]?.id;
+      // 保留相同队列的对象引用，避免进度事件重建列表和动态背景。
+      const sameQueue = previous.tracks.length === state.queue.length &&
+        previous.tracks.every((track, index) => track.raw?.providerId === state.queue[index].providerId &&
+          track.raw?.trackId === state.queue[index].trackId);
+      const queue = sameQueue ? previous.tracks : state.queue.map(dtoToUiTrack);
+      const idx = state.currentIndex ?? -1;
+      const nextTrack = queue[idx];
+      set({
+        tracks: queue,
+        currentIndex: idx,
+        isPlaying: state.status === 'playing',
+        isLoading: state.status === 'loading',
+        positionMs: state.positionMs,
+        energy: state.energy,
+        volume: state.volume,
+        shuffle: state.shuffleEnabled,
+        repeatMode: state.repeatMode,
+        equalizer: state.equalizer,
+        ...(state.error && state.error !== previous.error ? { error: state.error } : {}),
       });
-    }
-  },
+      if (nextTrack?.id !== prevId) {
+        const request = ++lyricsRequest;
+        set({ lyrics: EMPTY_LYRICS });
+        if (nextTrack?.raw) {
+          void getTrackLyricsIpc(nextTrack.raw).then((doc) => {
+            if (request === lyricsRequest && doc) set({ lyrics: doc });
+          }).catch(() => { /* 歌词不可用时保留空状态 */ });
+        }
+      }
+    },
 
-  selectTrack: (index) => {
-    const list = get().tracks;
-    get().playTrackList(list, index);
-  },
+    scanLocalFolder: async (folder) => {
+      if (!folder.trim()) return;
+      set({ scanningLocal: true, error: null });
+      try {
+        const dtos = await scanLocalFolderIpc(folder.trim());
+        const boot = await fetchBootstrapState();
+        set({ localTracks: dtos.map(dtoToUiTrack), localFolders: boot?.localFolders ?? get().localFolders });
+      } catch (error) {
+        get().reportError(error);
+      } finally {
+        set({ scanningLocal: false });
+      }
+    },
 
-  togglePlayPause: () => {
-    set((s) => ({ isPlaying: !s.isPlaying }));
-    void togglePlayPauseIpc().then((st) => {
-      if (st) get().applyCorePlayback(st);
-    });
-  },
-
-  nextTrack: () => {
-    set((s) => ({
-      currentIndex: (s.currentIndex + 1) % s.tracks.length,
-      positionMs: 0,
-      isPlaying: true,
-    }));
-    void nextTrackIpc().then((st) => {
-      if (st) get().applyCorePlayback(st);
-    });
-  },
-
-  prevTrack: () => {
-    set((s) => ({
-      currentIndex: (s.currentIndex - 1 + s.tracks.length) % s.tracks.length,
-      positionMs: 0,
-      isPlaying: true,
-    }));
-    void previousTrackIpc().then((st) => {
-      if (st) get().applyCorePlayback(st);
-    });
-  },
-
-  seek: (positionMs) => {
-    set({ positionMs });
-    void seekTrackIpc(positionMs).then((st) => {
-      if (st) get().applyCorePlayback(st);
-    });
-  },
-
-  setVolume: (volume) => {
-    const clamped = Math.max(0, Math.min(1, volume));
-    set({ volume: clamped });
-    void setVolumeIpc(clamped).then((st) => {
-      if (st) get().applyCorePlayback(st);
-    });
-  },
-
-  toggleShuffle: () => {
-    set((s) => ({ shuffle: !s.shuffle }));
-    void toggleShuffleIpc().then((st) => {
-      if (st) get().applyCorePlayback(st);
-    });
-  },
-
-  cycleRepeat: () => {
-    set((s) => ({
-      repeatMode: s.repeatMode === 'off' ? 'all' : s.repeatMode === 'all' ? 'one' : 'off',
-    }));
-    void cycleRepeatModeIpc().then((st) => {
-      if (st) get().applyCorePlayback(st);
-    });
-  },
-
-  setEqualizer: (equalizer) => {
-    set({ equalizer });
-    void setEqualizerIpc(equalizer).then((st) => {
-      if (st) get().applyCorePlayback(st);
-    });
-  },
-
-  setInstalledSources: (installedSources) => set({ installedSources }),
-  setLyrics: (lyrics) => set({ lyrics }),
-}));
+    setRoute: (route) => set({ route, detailStack: [], ...(route === 'search' ? {} : { searchQuery: '' }) }),
+    pushDetail: (entry) => set((s) => ({ detailStack: [...s.detailStack, entry] })),
+    popDetail: () => set((s) => ({ detailStack: s.detailStack.slice(0, -1) })),
+    clearDetails: () => set({ detailStack: [] }),
+    setAccountModalOpen: (accountModalOpen) => set({ accountModalOpen }),
+    openLoginModal: (returnRoute) => set((s) => ({
+      loginModalOpen: true,
+      accountModalOpen: false,
+      returnRouteAfterLogin: returnRoute ?? s.route,
+    })),
+    closeLoginModal: () => set({ loginModalOpen: false }),
+    toggleSidePanel: (panel) => set((s) => ({ sidePanel: s.sidePanel === panel ? 'none' : panel })),
+    closeSidePanel: () => set({ sidePanel: 'none' }),
+    toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+    toggleDarkMode: () => { const darkMode = !get().darkMode; savePreference('dark', darkMode); set({ darkMode }); },
+    toggleReduceTransparency: () => { const reduceTransparency = !get().reduceTransparency; savePreference('reduce-transparency', reduceTransparency); set({ reduceTransparency }); },
+    setFullscreenOpen: (open, panel = 'lyrics') => set({ fullscreenOpen: open, fullscreenPanel: panel }),
+    setActiveSource: (activeSource) => set({ activeSource }),
+    setSearchQuery: (searchQuery) => set({ searchQuery }),
+    playTrackList: (list, index) => {
+      const rawList = list.map((track) => track.raw).filter((track): track is TrackDto => !!track);
+      if (rawList.length !== list.length || !rawList[index]) return;
+      void runPlayback(() => playTracksIpc(rawList, index));
+    },
+    selectTrack: (index) => get().playTrackList(get().tracks, index),
+    togglePlayPause: () => { void runPlayback(togglePlayPauseIpc); },
+    nextTrack: () => { void runPlayback(nextTrackIpc); },
+    prevTrack: () => { void runPlayback(previousTrackIpc); },
+    seek: (positionMs) => { void runPlayback(() => seekTrackIpc(positionMs)); },
+    setVolume: (volume) => { void runPlayback(() => setVolumeIpc(Math.max(0, Math.min(1, volume)))); },
+    toggleShuffle: () => { void runPlayback(toggleShuffleIpc); },
+    cycleRepeat: () => { void runPlayback(cycleRepeatModeIpc); },
+    setEqualizer: (eq) => { void runPlayback(() => setEqualizerIpc(eq)); },
+    setInstalledSources: (installedSources) => set((s) => ({
+      installedSources,
+      activeSource: installedSources.some((source) => source.enabled && source.providerId === s.activeSource)
+        ? s.activeSource : 'local',
+    })),
+    applySessionUpdate: (session) => set((s) => {
+      const existing = s.sessions.find((item) => item.packageId === session.packageId);
+      if (existing && session.sessionEpoch < existing.sessionEpoch) {
+        return s;
+      }
+      const next = existing
+        ? s.sessions.map((item) => (item.packageId === session.packageId ? session : item))
+        : [...s.sessions, session];
+      const accountChanged =
+        existing?.account?.accountId !== session.account?.accountId ||
+        session.status === 'logged_out' ||
+        session.status === 'expired';
+      return {
+        sessions: next,
+        ...(accountChanged
+          ? { detailStack: s.detailStack.filter((d) => d.providerId !== session.providerId) }
+          : {}),
+      };
+    }),
+    setLyrics: (doc) => set({ lyrics: doc }),
+  };
+});

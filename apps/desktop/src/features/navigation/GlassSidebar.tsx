@@ -1,124 +1,158 @@
 import {
+  Clock,
+  Cloud,
   Compass,
   Disc3,
   Download,
   FileAudio,
+  Heart,
   Home,
-  Library,
   ListMusic,
-  Music2,
-  PanelLeftClose,
-  PanelLeftOpen,
+  Mic2,
   Plug,
+  Podcast,
+  Radio,
   Search,
   Settings,
+  User,
 } from 'lucide-react';
 import { type NavRoute, usePlayerStore } from '../../stores/usePlayerStore';
 
 const PRIMARY_ITEMS: Array<{ route: NavRoute; label: string; icon: typeof Home }> = [
-  { route: 'home', label: '首页', icon: Home },
-  { route: 'discover', label: '发现', icon: Compass },
-  { route: 'library', label: '媒体库', icon: Library },
+  { route: 'search', label: '搜索', icon: Search },
+  { route: 'home', label: '主页', icon: Home },
+  { route: 'discover', label: '新发现', icon: Compass },
+  { route: 'radio', label: '广播', icon: Radio },
+];
+
+const LIBRARY_ITEMS: Array<{ route: NavRoute; label: string; icon: typeof Heart }> = [
+  { route: 'liked', label: '收藏歌曲', icon: Heart },
+  { route: 'playlists', label: '收藏歌单', icon: ListMusic },
+  { route: 'albums', label: '专辑', icon: Disc3 },
+  { route: 'artists', label: '歌手', icon: Mic2 },
+  { route: 'podcasts', label: '订阅播客', icon: Podcast },
+  { route: 'local', label: '本地音乐', icon: FileAudio },
+  { route: 'downloads', label: '下载', icon: Download },
+  { route: 'cloud', label: '云盘', icon: Cloud },
+  { route: 'recent', label: '最近播放', icon: Clock },
+];
+
+const UTILITY_ITEMS: Array<{ route: NavRoute; label: string; icon: typeof Settings }> = [
   { route: 'sources', label: '音源插件', icon: Plug },
   { route: 'settings', label: '设置', icon: Settings },
 ];
 
-const LIBRARY_ITEMS: Array<{ route: NavRoute; label: string; icon: typeof Music2 }> = [
-  { route: 'songs', label: '歌曲', icon: Music2 },
-  { route: 'playlists', label: '歌单', icon: ListMusic },
-  { route: 'albums', label: '专辑', icon: Disc3 },
-  { route: 'local', label: '本地音乐', icon: FileAudio },
-  { route: 'downloads', label: '下载', icon: Download },
-];
-
 export function GlassSidebar() {
-  const { route, sidebarCollapsed, searchQuery, setRoute, toggleSidebar, setSearchQuery } =
-    usePlayerStore();
+  const {
+    route,
+    sessions,
+    accountModalOpen,
+    loginModalOpen,
+    setRoute,
+    setAccountModalOpen,
+    openLoginModal,
+  } = usePlayerStore();
+
+  const modalDimmed = accountModalOpen || loginModalOpen;
+  const neteaseSession = sessions.find((s) => s.providerId === 'netease');
+  const account = neteaseSession?.account ?? null;
+  const isAuthenticated = neteaseSession?.status === 'authenticated' && account !== null;
+  const isOfflinePending = neteaseSession?.status === 'offline_pending' && account !== null;
+
+  const renderItem = ({ route: target, label, icon: Icon }: { route: NavRoute; label: string; icon: typeof Home }) => {
+    const active = route === target;
+    return (
+      <button
+        key={target}
+        type="button"
+        onClick={() => setRoute(target)}
+        aria-label={label}
+        aria-current={active ? 'page' : undefined}
+        className={`flex h-[32px] items-center gap-2.5 rounded-[9px] px-2.5 text-[13.5px] font-medium transition ${
+          active
+            ? modalDimmed
+              ? 'bg-[var(--mx-pill-active)] text-[var(--mx-text)]'
+              : 'bg-[var(--mx-accent)] text-white'
+            : 'text-[var(--mx-text)]/90 hover:bg-[var(--mx-pill-hover)]'
+        }`}
+      >
+        <Icon
+          size={16}
+          strokeWidth={1.9}
+          className={`shrink-0 ${
+            active
+              ? modalDimmed
+                ? 'text-[var(--mx-muted)]'
+                : 'text-white'
+              : 'text-[var(--mx-accent)]'
+          }`}
+        />
+        <span className="truncate">{label}</span>
+      </button>
+    );
+  };
 
   return (
-    <aside
-      className={`glass-surface spring-smooth z-20 m-3 flex shrink-0 flex-col rounded-[22px] p-3.5 ${
-        sidebarCollapsed ? 'w-[74px]' : 'w-[252px]'
-      }`}
-    >
-      <div className="mb-3 flex items-center justify-between px-1">
-        {!sidebarCollapsed && (
-          <div className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-[var(--mx-accent)]" />
-            <span className="text-[19px] font-semibold tracking-tight">MeiloX</span>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={toggleSidebar}
-          aria-label="切换侧边栏"
-          className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-[var(--mx-pill-hover)]"
-        >
-          {sidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
-        </button>
-      </div>
+    <aside className="melox-sidebar z-20 flex shrink-0 flex-col overflow-hidden">
+      <div className="flex-1 overflow-y-auto px-2 pt-3 pb-2">
+        <nav className="flex flex-col gap-0.5" aria-label="主导航">
+          {PRIMARY_ITEMS.map(renderItem)}
+        </nav>
 
-      {!sidebarCollapsed && (
-        <label className="mb-3.5 flex items-center gap-2 rounded-full bg-[var(--mx-pill-hover)] px-3.5 py-2 text-sm">
-          <Search size={15} className="opacity-60" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索歌曲、歌手或歌单"
-            className="w-full bg-transparent text-[13px] outline-none placeholder:text-[var(--mx-text-muted)]"
-          />
-        </label>
-      )}
-
-      <nav className="flex flex-col gap-0.5" aria-label="主导航">
-        {PRIMARY_ITEMS.map(({ route: target, label, icon: Icon }) => {
-          const active = route === target;
-          return (
-            <button
-              key={target}
-              type="button"
-              onClick={() => setRoute(target)}
-              className={`flex items-center gap-3 rounded-full px-3 py-2 text-[14px] font-medium transition ${
-                active
-                  ? 'bg-[var(--mx-pill-active)] text-[var(--mx-text)]'
-                  : 'text-[var(--mx-text)]/80 hover:bg-[var(--mx-pill-hover)]'
-              }`}
-            >
-              <Icon size={18} className="shrink-0 text-[var(--mx-accent)]" />
-              {!sidebarCollapsed && <span className="truncate">{label}</span>}
-            </button>
-          );
-        })}
-      </nav>
-
-      {!sidebarCollapsed && (
-        <div className="mt-5 flex-1 overflow-y-auto">
-          <div className="mb-1.5 px-3 text-[11px] font-semibold tracking-wider text-[var(--mx-text-muted)] uppercase">
-            媒体库
+        <div className="mt-5">
+          <div className="mb-1 px-2.5 text-[11.5px] font-semibold text-[var(--mx-muted)]">
+            音乐库
           </div>
           <div className="flex flex-col gap-0.5">
-            {LIBRARY_ITEMS.map(({ route: target, label, icon: Icon }) => {
-              const active = route === target;
-              return (
-                <button
-                  key={target}
-                  type="button"
-                  onClick={() => setRoute(target)}
-                  className={`flex items-center gap-3 rounded-full px-3 py-2 text-[14px] font-medium transition ${
-                    active
-                      ? 'bg-[var(--mx-pill-active)] text-[var(--mx-text)]'
-                      : 'text-[var(--mx-text)]/80 hover:bg-[var(--mx-pill-hover)]'
-                  }`}
-                >
-                  <Icon size={17} className="shrink-0 text-[var(--mx-accent)]" />
-                  <span className="truncate">{label}</span>
-                </button>
-              );
-            })}
+            {LIBRARY_ITEMS.map(renderItem)}
           </div>
         </div>
-      )}
+
+        <div className="mt-5 border-t border-[var(--mx-separator)] pt-2.5">
+          <div className="flex flex-col gap-0.5">
+            {UTILITY_ITEMS.map(renderItem)}
+          </div>
+        </div>
+      </div>
+
+      {/* 原版底部固定 50px 账户锚点，水平内边距 8px，头像 30px */}
+      <div className="shrink-0 border-t border-[var(--mx-separator)] px-2">
+        <button
+          type="button"
+          onClick={() => {
+            if (isAuthenticated || isOfflinePending) {
+              setAccountModalOpen(true);
+            } else {
+              openLoginModal();
+            }
+          }}
+          aria-label={isAuthenticated ? `账户：${account.displayName}` : '账户与登录'}
+          className="flex h-[50px] w-full items-center gap-2.5 rounded-[10px] px-1 text-left transition hover:bg-[var(--mx-pill-hover)]"
+        >
+          {account?.avatarUrl ? (
+            <img
+              src={account.avatarUrl}
+              alt={account.displayName}
+              className="h-[30px] w-[30px] shrink-0 rounded-full object-cover"
+            />
+          ) : (
+            <div className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-[var(--mx-pill-active)] text-[var(--mx-muted)]">
+              <User size={15} />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[13px] font-medium text-[var(--mx-text)]">
+              {isAuthenticated || isOfflinePending ? account.displayName : '登录'}
+            </div>
+            {isOfflinePending && (
+              <div className="truncate text-[11px] text-[var(--mx-muted)]">离线待复核</div>
+            )}
+            {neteaseSession?.status === 'expired' && (
+              <div className="truncate text-[11px] text-[var(--mx-accent)]">需重新登录</div>
+            )}
+          </div>
+        </button>
+      </div>
     </aside>
   );
 }

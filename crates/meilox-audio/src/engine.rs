@@ -3,6 +3,7 @@
 //! Gracefully falls back to a silent hardware-free driver when running in headless CI.
 
 use std::collections::VecDeque;
+use std::fs::File;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -15,8 +16,21 @@ use crate::EqualizerState;
 use crate::decoder::AudioDecoder;
 use crate::dsp::EqualizerBank;
 
+enum AudioInput {
+    Local(PathBuf),
+    Buffered(File),
+    Memory {
+        bytes: Vec<u8>,
+        extension: Option<String>,
+    },
+}
+
 enum EngineCommand {
-    LoadAndPlay { path: PathBuf, start_ms: u64 },
+    LoadAndPlay {
+        input: AudioInput,
+        start_ms: u64,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
     Pause,
     Resume,
     Stop,
@@ -44,6 +58,11 @@ pub struct AudioEngine {
 
 impl AudioEngine {
     pub fn spawn() -> Self {
+        Self::spawn_with_silent_driver(false)
+    }
+
+    /// 仅在无声硬件测试环境中允许模拟时钟。
+    pub fn spawn_with_silent_driver(allow_silent: bool) -> Self {
         let (tx, rx) = mpsc::channel::<EngineCommand>();
         let runtime = Arc::new(SharedAudioRuntime {
             playing: AtomicBool::new(false),
@@ -57,15 +76,43 @@ impl AudioEngine {
         let worker_rt = Arc::clone(&runtime);
         let _ = thread::Builder::new()
             .name("meilox-audio-worker".to_owned())
-            .spawn(move || audio_worker_loop(&rx, &worker_rt));
+            .spawn(move || audio_worker_loop(&rx, &worker_rt, allow_silent));
 
         Self { tx, runtime }
     }
 
-    pub fn load_and_play(&self, path: PathBuf, start_ms: u64) {
+    pub fn load_and_play(&self, path: PathBuf, start_ms: u64) -> Result<(), String> {
+        self.load_input(AudioInput::Local(path), start_ms)
+    }
+
+    pub fn load_buffered_and_play(&self, file: File, start_ms: u64) -> Result<(), String> {
+        self.load_input(AudioInput::Buffered(file), start_ms)
+    }
+
+    /// Plays a decoded in-memory audio buffer without creating any temporary file on disk.
+    pub fn load_memory_and_play(
+        &self,
+        bytes: Vec<u8>,
+        extension: Option<String>,
+        start_ms: u64,
+    ) -> Result<(), String> {
+        self.load_input(AudioInput::Memory { bytes, extension }, start_ms)
+    }
+
+    fn load_input(&self, input: AudioInput, start_ms: u64) -> Result<(), String> {
+        let (reply, result) = mpsc::channel();
         self.runtime.finished.store(false, Ordering::Release);
         self.runtime.position_ms.store(start_ms, Ordering::Release);
-        let _ = self.tx.send(EngineCommand::LoadAndPlay { path, start_ms });
+        self.tx
+            .send(EngineCommand::LoadAndPlay {
+                input,
+                start_ms,
+                reply,
+            })
+            .map_err(|_| "音频工作线程已关闭".to_owned())?;
+        result
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|_| "音频加载超时".to_owned())?
     }
 
     pub fn pause(&self) {
@@ -127,15 +174,38 @@ fn try_open_cpal_stream(runtime: &Arc<SharedAudioRuntime>) -> Option<(cpal::Stre
     let device = host.default_output_device()?;
     let supported = device.default_output_config().ok()?;
     let sample_rate = supported.sample_rate().0;
-    let channels = usize::from(supported.channels()).max(1);
-    let rt = Arc::clone(runtime);
+    let format = supported.sample_format();
+    let config = supported.into();
+    let stream = match format {
+        cpal::SampleFormat::I8 => build_stream::<i8>(&device, &config, runtime),
+        cpal::SampleFormat::I16 => build_stream::<i16>(&device, &config, runtime),
+        cpal::SampleFormat::I32 => build_stream::<i32>(&device, &config, runtime),
+        cpal::SampleFormat::I64 => build_stream::<i64>(&device, &config, runtime),
+        cpal::SampleFormat::U8 => build_stream::<u8>(&device, &config, runtime),
+        cpal::SampleFormat::U16 => build_stream::<u16>(&device, &config, runtime),
+        cpal::SampleFormat::U32 => build_stream::<u32>(&device, &config, runtime),
+        cpal::SampleFormat::U64 => build_stream::<u64>(&device, &config, runtime),
+        cpal::SampleFormat::F32 => build_stream::<f32>(&device, &config, runtime),
+        cpal::SampleFormat::F64 => build_stream::<f64>(&device, &config, runtime),
+        _ => return None,
+    }?;
+    stream.play().ok()?;
+    Some((stream, sample_rate))
+}
 
+fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    runtime: &Arc<SharedAudioRuntime>,
+) -> Option<cpal::Stream> {
+    let channels = usize::from(config.channels).max(1);
+    let rt = Arc::clone(runtime);
     let stream = device
         .build_output_stream(
-            &supported.into(),
-            move |output: &mut [f32], _| {
+            config,
+            move |output: &mut [T], _| {
                 if !rt.playing.load(Ordering::Acquire) {
-                    output.fill(0.0);
+                    output.fill(T::from_sample(0.0));
                     rt.energy_bits.store(0.0_f32.to_bits(), Ordering::Release);
                     return;
                 }
@@ -157,12 +227,12 @@ fn try_open_cpal_stream(runtime: &Arc<SharedAudioRuntime>) -> Option<(cpal::Stre
                     let r = queue.pop_front().unwrap_or(l);
                     let (el, er) = eq.process_stereo(l * vol, r * vol);
                     if channels == 1 {
-                        frame[0] = f32::midpoint(el, er);
+                        frame[0] = T::from_sample(f32::midpoint(el, er).clamp(-1.0, 1.0));
                     } else {
-                        frame[0] = el;
-                        frame[1] = er;
+                        frame[0] = T::from_sample(el.clamp(-1.0, 1.0));
+                        frame[1] = T::from_sample(er.clamp(-1.0, 1.0));
                         for extra in frame.iter_mut().skip(2) {
-                            *extra = 0.0;
+                            *extra = T::from_sample(0.0);
                         }
                     }
                     sum_sq += el * el + er * er;
@@ -179,8 +249,7 @@ fn try_open_cpal_stream(runtime: &Arc<SharedAudioRuntime>) -> Option<(cpal::Stre
         )
         .ok()?;
 
-    stream.play().ok()?;
-    Some((stream, sample_rate))
+    Some(stream)
 }
 
 #[allow(
@@ -220,25 +289,50 @@ fn handle_engine_command(
     cmd: EngineCommand,
     runtime: &Arc<SharedAudioRuntime>,
     worker: &mut WorkerState,
+    output_available: bool,
 ) -> bool {
     match cmd {
-        EngineCommand::LoadAndPlay { path, start_ms } => {
+        EngineCommand::LoadAndPlay {
+            input,
+            start_ms,
+            reply,
+        } => {
+            runtime.playing.store(false, Ordering::Release);
             if let Ok(mut q) = runtime.pcm_queue.lock() {
                 q.clear();
             }
-            if let Ok(mut dec) = AudioDecoder::open_file(&path) {
-                if start_ms > 0 {
-                    let _ = dec.seek_ms(start_ms);
+            worker.decoder = None;
+            worker.eof_reached = false;
+            let result = if output_available {
+                match input {
+                    AudioInput::Local(path) => AudioDecoder::open_file(&path),
+                    AudioInput::Buffered(file) => AudioDecoder::open_source(file, None),
+                    AudioInput::Memory { bytes, extension } => {
+                        AudioDecoder::open_memory(bytes, extension.as_deref())
+                    }
                 }
-                worker.decoder = Some(dec);
-                worker.eof_reached = false;
-                runtime.finished.store(false, Ordering::Release);
-                runtime.position_ms.store(start_ms, Ordering::Release);
-                runtime.playing.store(true, Ordering::Release);
-                worker.last_tick = Instant::now();
+                .and_then(|mut decoder| {
+                    if start_ms > 0 {
+                        decoder.seek_ms(start_ms)?;
+                    }
+                    Ok(decoder)
+                })
+                .map_err(|err| format!("无法播放音频：{err}"))
             } else {
-                worker.decoder = None;
-                runtime.playing.store(false, Ordering::Release);
+                Err("无法连接系统音频输出，请检查音频设备".to_owned())
+            };
+            match result {
+                Ok(decoder) => {
+                    worker.decoder = Some(decoder);
+                    runtime.finished.store(false, Ordering::Release);
+                    runtime.position_ms.store(start_ms, Ordering::Release);
+                    runtime.playing.store(true, Ordering::Release);
+                    worker.last_tick = Instant::now();
+                    let _ = reply.send(Ok(()));
+                }
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                }
             }
         }
         EngineCommand::Pause => {
@@ -284,7 +378,11 @@ fn handle_engine_command(
     true
 }
 
-fn audio_worker_loop(rx: &mpsc::Receiver<EngineCommand>, runtime: &Arc<SharedAudioRuntime>) {
+fn audio_worker_loop(
+    rx: &mpsc::Receiver<EngineCommand>,
+    runtime: &Arc<SharedAudioRuntime>,
+    allow_silent: bool,
+) {
     let output_stream = try_open_cpal_stream(runtime);
     let output_rate = output_stream.as_ref().map_or(48_000, |(_, sr)| *sr);
     let has_hardware_output = output_stream.is_some();
@@ -302,7 +400,12 @@ fn audio_worker_loop(rx: &mpsc::Receiver<EngineCommand>, runtime: &Arc<SharedAud
 
     loop {
         while let Ok(cmd) = rx.try_recv() {
-            if !handle_engine_command(cmd, runtime, &mut worker) {
+            if !handle_engine_command(
+                cmd,
+                runtime,
+                &mut worker,
+                has_hardware_output || allow_silent,
+            ) {
                 drop(output_stream);
                 return;
             }
@@ -335,7 +438,7 @@ fn audio_worker_loop(rx: &mpsc::Receiver<EngineCommand>, runtime: &Arc<SharedAud
                 let actual_pos = dec.position_ms().saturating_sub(buffered_ms);
                 runtime.position_ms.store(actual_pos, Ordering::Release);
 
-                if worker.eof_reached && buffered_ms < 20 {
+                if worker.eof_reached && runtime.pcm_queue.lock().is_ok_and(|q| q.is_empty()) {
                     runtime.playing.store(false, Ordering::Release);
                     runtime.finished.store(true, Ordering::Release);
                 }

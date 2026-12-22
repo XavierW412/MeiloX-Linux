@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for MeiloX-Linux main window",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "windows": ["main", "desktop-lyrics"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }

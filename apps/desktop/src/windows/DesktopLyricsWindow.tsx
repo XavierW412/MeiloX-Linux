@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Lock, Unlock } from 'lucide-react';
-import { DEFAULT_DEMO_LYRICS, usePlayerStore } from '../stores/usePlayerStore';
+import { usePlayerStore } from '../stores/usePlayerStore';
 
 export function DesktopLyricsWindow() {
   const { positionMs, lyrics, hydrateFromCore } = usePlayerStore();
@@ -9,14 +9,15 @@ export function DesktopLyricsWindow() {
   useEffect(() => {
     document.documentElement.style.background = 'transparent';
     document.body.style.background = 'transparent';
+    let disposed = false;
     let cleanup: (() => void) | undefined;
     void hydrateFromCore().then((fn) => {
-      cleanup = fn;
+      if (disposed) fn(); else cleanup = fn;
     });
-    return () => cleanup?.();
+    return () => { disposed = true; cleanup?.(); };
   }, [hydrateFromCore]);
 
-  const activeDoc = lyrics.lines.length > 0 ? lyrics : DEFAULT_DEMO_LYRICS;
+  const activeDoc = lyrics;
   const adjustedPos = positionMs + activeDoc.offsetMs;
   const activeLine =
     activeDoc.lines[
@@ -39,7 +40,7 @@ export function DesktopLyricsWindow() {
         </button>
       </div>
       <div className="text-[24px] font-bold tracking-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
-        {activeLine?.text ?? 'MeiloX 桌面歌词'}
+        {activeLine?.text ?? '暂无歌词'}
       </div>
       {activeLine?.translation && (
         <div className="mt-0.5 text-[14px] font-medium text-white/85 drop-shadow">

@@ -1,13 +1,14 @@
 //! Symphonia-based pure-Rust audio decoder supporting FLAC, MP3, ALAC, AAC, OGG, and WAV.
 
 use std::fs::File;
+use std::io::Cursor;
 use std::path::Path;
 
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::DecoderOptions;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
-use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
+use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
@@ -42,9 +43,25 @@ pub struct AudioDecoder {
 impl AudioDecoder {
     pub fn open_file(path: &Path) -> Result<Self, DecodeError> {
         let file = File::open(path)?;
-        let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
+        Self::open_media_source(Box::new(file), path.extension().and_then(|e| e.to_str()))
+    }
+
+    pub fn open_source(file: File, extension: Option<&str>) -> Result<Self, DecodeError> {
+        Self::open_media_source(Box::new(file), extension)
+    }
+
+    /// Decodes an in-memory audio buffer (used for `NO_STORE` remote streams with zero disk writes).
+    pub fn open_memory(bytes: Vec<u8>, extension: Option<&str>) -> Result<Self, DecodeError> {
+        Self::open_media_source(Box::new(Cursor::new(bytes)), extension)
+    }
+
+    fn open_media_source(
+        source: Box<dyn MediaSource>,
+        extension: Option<&str>,
+    ) -> Result<Self, DecodeError> {
+        let mss = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
         let mut hint = Hint::new();
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        if let Some(ext) = extension {
             hint.with_extension(ext);
         }
 
@@ -209,5 +226,11 @@ mod tests {
                 .expect("packet after seek")
                 .is_some()
         );
+
+        // Also verify zero-disk in-memory decoding + seeking for NO_STORE streams.
+        let mut mem_dec = AudioDecoder::open_memory(wav_bytes, Some("wav")).expect("open memory");
+        assert!(mem_dec.spec().sample_rate >= 8_000);
+        mem_dec.seek_ms(150).expect("memory seek");
+        assert!(mem_dec.next_stereo_packet().expect("memory pkt").is_some());
     }
 }

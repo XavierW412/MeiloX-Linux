@@ -111,8 +111,9 @@ export function KaraokeLyricsView({
     : 0;
 
   return (
-    <div className="flex h-full max-h-[76vh] flex-col">
-      <div className="flex flex-1 flex-col gap-6 overflow-y-auto py-8 pr-2">
+    <div className="lyrics-panel flex h-full min-h-0 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto py-8 pr-2">
+        {lyrics.lines.length === 0 && <div className="flex flex-1 items-center justify-center text-white/70 text-sm">暂无歌词</div>}
         {lyrics.lines.map((line, idx) => {
           const distance = Math.abs(idx - activeIdx);
           const active = idx === activeIdx;

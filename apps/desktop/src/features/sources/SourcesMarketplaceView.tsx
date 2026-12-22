@@ -3,7 +3,7 @@ import {
   CheckCircle2,
   DownloadCloud,
   FileUp,
-  Globe,
+  Settings2,
   Plug,
   Power,
   RefreshCw,
@@ -11,15 +11,22 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  chooseMusicPathIpc,
+  commitStagedSourceIpc,
+  ensureOfficialSourceIpc,
+  type EnsureSourceOutcomeDto,
   fetchRegistryIndexIpc,
-  installMeisourceFileIpc,
-  installRegistrySourceIpc,
-  openPluginWebAuthIpc,
+  getPluginConfigFieldsIpc,
+  previewMeisourceFileIpc,
+  type PluginConfigFieldDto,
   type RegistrySourceEntryDto,
   removeSourceIpc,
+  type SourceInstallPreviewDto,
   toggleSourceEnabledIpc,
+  updatePluginConfigIpc,
 } from '../../api/bridge';
 import { usePlayerStore } from '../../stores/usePlayerStore';
+import { SourceApprovalCard } from './SourceApprovalCard';
 
 const DEFAULT_OFFICIAL_SOURCES: RegistrySourceEntryDto[] = [
   {
@@ -49,28 +56,53 @@ const DEFAULT_OFFICIAL_SOURCES: RegistrySourceEntryDto[] = [
 ];
 
 export function SourcesMarketplaceView() {
-  const { installedSources, setInstalledSources, setActiveSource } = usePlayerStore();
+  const { installedSources, setInstalledSources, setActiveSource, setRoute } = usePlayerStore();
   const [registry, setRegistry] = useState<RegistrySourceEntryDto[]>(DEFAULT_OFFICIAL_SOURCES);
   const [importPath, setImportPath] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [pendingOutcome, setPendingOutcome] = useState<EnsureSourceOutcomeDto | null>(null);
+  const [config, setConfig] = useState<{ packageId: string; name: string; fields: PluginConfigFieldDto[] } | null>(null);
+  const [changes, setChanges] = useState<Record<string, string>>({});
 
   useEffect(() => {
     void fetchRegistryIndexIpc().then((index) => {
       if (index && index.sources.length > 0) {
         setRegistry(index.sources);
       }
-    });
+    }).catch((error) => setStatusMessage(`市场加载失败：${String(error)}`));
   }, []);
 
   const handleInstallRegistry = async (entry: RegistrySourceEntryDto) => {
     setBusyId(entry.packageId);
     setStatusMessage(null);
+    setPendingOutcome(null);
     try {
-      const updated = await installRegistrySourceIpc(entry);
+      const outcome = await ensureOfficialSourceIpc(entry.packageId, undefined, true);
+      if (!outcome) return;
+      setInstalledSources(outcome.installedSources);
+      if (outcome.status === 'ready') {
+        setStatusMessage(`已验证并激活 ${entry.name} (API ${entry.apiVersion})`);
+      } else {
+        setPendingOutcome(outcome);
+      }
+    } catch (err) {
+      setStatusMessage(`获取失败：${String(err)}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleApprovePreview = async (preview: SourceInstallPreviewDto) => {
+    setBusyId(preview.packageId);
+    setStatusMessage(null);
+    try {
+      const updated = await commitStagedSourceIpc(preview.packageId, preview.sha256);
       if (updated) {
         setInstalledSources(updated);
-        setStatusMessage(`已校验 SHA-256 并安全安装 ${entry.name} (API ${entry.apiVersion})`);
+        setPendingOutcome(null);
+        setImportPath('');
+        setStatusMessage(`已确认权限并安装 ${preview.name} v${preview.version}`);
       }
     } catch (err) {
       setStatusMessage(`安装失败：${String(err)}`);
@@ -83,28 +115,45 @@ export function SourcesMarketplaceView() {
     if (!importPath.trim()) return;
     setBusyId('import-file');
     setStatusMessage(null);
+    setPendingOutcome(null);
     try {
-      const updated = await installMeisourceFileIpc(importPath.trim());
-      if (updated) {
-        setInstalledSources(updated);
-        setImportPath('');
-        setStatusMessage('已导入并激活本地 .meisource 插件');
+      const preview = await previewMeisourceFileIpc(importPath.trim());
+      if (preview) {
+        setPendingOutcome({
+          status: 'needs_approval',
+          packageId: preview.packageId,
+          providerId: preview.providerId,
+          preview,
+          message: `已核验本地音源包 ${preview.name} v${preview.version}，请确认摘要与权限后导入`,
+          availableActions: ['approve_and_install', 'continue_local'],
+          installedSources,
+        });
       }
     } catch (err) {
-      setStatusMessage(`导入失败：${String(err)}`);
+      setStatusMessage(`导入核验失败：${String(err)}`);
     } finally {
       setBusyId(null);
     }
   };
 
   const handleToggle = async (packageId: string, enabled: boolean) => {
-    const updated = await toggleSourceEnabledIpc(packageId, !enabled);
-    if (updated) setInstalledSources(updated);
+    try {
+      const updated = await toggleSourceEnabledIpc(packageId, !enabled);
+      if (updated) {
+        setInstalledSources(updated);
+        if (pendingOutcome?.packageId === packageId && !enabled) {
+          setPendingOutcome(null);
+          setStatusMessage('已重新启用音源');
+        }
+      }
+    } catch (error) { setStatusMessage(`操作失败：${String(error)}`); }
   };
 
   const handleRemove = async (packageId: string) => {
-    const updated = await removeSourceIpc(packageId);
-    if (updated) setInstalledSources(updated);
+    try {
+      const updated = await removeSourceIpc(packageId);
+      if (updated) setInstalledSources(updated);
+    } catch (error) { setStatusMessage(`移除失败：${String(error)}`); }
   };
 
   return (
@@ -116,6 +165,40 @@ export function SourcesMarketplaceView() {
         </div>
       )}
 
+      {pendingOutcome && (
+        <SourceApprovalCard
+          outcome={pendingOutcome}
+          busy={busyId !== null}
+          onApprove={(preview) => void handleApprovePreview(preview)}
+          onEnable={(packageId) => void handleToggle(packageId, false)}
+          onRetry={() => {
+            const match = registry.find((r) => r.packageId === pendingOutcome.packageId);
+            if (match) void handleInstallRegistry(match);
+          }}
+          onContinueLocal={() => {
+            setPendingOutcome(null);
+            setRoute('local');
+          }}
+          onDismiss={() => setPendingOutcome(null)}
+        />
+      )}
+
+      {config && <section className="glass-surface rounded-xl p-5">
+        <h2 className="mb-2 font-semibold">{config.name} · 高级诊断参数</h2>
+        <p className="mb-4 text-xs text-[var(--mx-text-muted)]">日常登录无需在此填写 Cookie 或会话字段；敏感值不会回显，提交空值将清除对应项。</p>
+        {config.fields.length === 0 && <p className="mb-3 text-sm">此音源没有需要手动输入的配置项。</p>}
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          void updatePluginConfigIpc(config.packageId, changes).then(() => {
+            setStatusMessage('音源配置已保存'); setConfig(null); setChanges({});
+          }).catch((error) => setStatusMessage(`保存失败：${String(error)}`));
+        }}>
+          <div className="grid gap-3 sm:grid-cols-2">{config.fields.map((field) => <label className="flex flex-col gap-1 text-sm" key={field.key}>{field.label}
+            <input aria-label={field.label} autoComplete="off" type={field.secret ? 'password' : 'text'} value={changes[field.key] ?? ''} onChange={(event) => setChanges((previous) => ({...previous, [field.key]: event.target.value}))} className="rounded-lg bg-[var(--mx-pill-hover)] p-2" />
+          </label>)}</div>
+          <div className="mt-4 flex gap-3"><button type="submit" className="action-button">保存</button><button type="button" onClick={() => {setConfig(null); setChanges({});}} className="px-3 text-sm">取消</button></div>
+        </form>
+      </section>}
       <section className="glass-surface rounded-[20px] p-5">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2 text-[15px] font-semibold">
@@ -132,8 +215,9 @@ export function SourcesMarketplaceView() {
             value={importPath}
             onChange={(e) => setImportPath(e.target.value)}
             placeholder="输入 .meisource 文件绝对路径，例如 fixtures/plugins/offline-mock.meisource"
-            className="min-w-[260px] flex-1 rounded-full bg-[var(--mx-pill-hover)] px-4 py-2 text-[13px] outline-none"
+            className="min-w-0 flex-1 rounded-full bg-[var(--mx-pill-hover)] px-4 py-2 text-[13px] outline-none"
           />
+          <button type="button" onClick={() => void chooseMusicPathIpc(false).then((path) => { if (path) setImportPath(path); }).catch((error) => setStatusMessage(String(error)))} className="rounded-full bg-[var(--mx-pill-hover)] px-4 py-2 text-sm">选择文件</button>
           <button
             type="button"
             disabled={busyId === 'import-file'}
@@ -189,24 +273,16 @@ export function SourcesMarketplaceView() {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              {src.networkGrants.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void openPluginWebAuthIpc(
-                      src.packageId,
-                      `https://${src.networkGrants[0].replace(/^\*\./, '')}`,
-                      `${src.name} 独立网页登录`,
-                    )
-                  }
-                  className="flex items-center gap-1 rounded-full bg-[var(--mx-pill-hover)] px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--mx-pill-active)]"
-                >
-                  <Globe size={13} />
-                  网页登录
-                </button>
-              )}
+              <button type="button" onClick={() => {
+                void getPluginConfigFieldsIpc(src.packageId).then((fields) => {
+                  setChanges({}); setConfig({packageId: src.packageId, name: src.name, fields});
+                }).catch((error) => setStatusMessage(String(error)));
+              }} className="flex items-center gap-1 rounded-full bg-[var(--mx-pill-hover)] px-3 py-1.5 text-xs hover:bg-[var(--mx-pill-active)]">
+                <Settings2 size={14} /> 配置
+              </button>
               <button
                 type="button"
+                disabled={!src.enabled}
                 onClick={() => setActiveSource(src.providerId)}
                 className="rounded-full bg-[var(--mx-pill-hover)] px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--mx-pill-active)]"
               >
@@ -241,7 +317,7 @@ export function SourcesMarketplaceView() {
         <div className="flex items-center justify-between border-b border-black/5 px-5 py-3.5 dark:border-white/10">
           <div className="text-[14px] font-semibold">MeiloX 官方插件市场 (MeiloX-Source-Registry)</div>
           <span className="text-[12px] text-[var(--mx-text-muted)]">
-            按官方仓库 SHA-256 校验安装
+            由官方注册表提供
           </span>
         </div>
         <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-3">

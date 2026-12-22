@@ -6,7 +6,10 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
-  Star,
+  ListMusic,
+  Music2,
+  MessageSquareQuote,
+  Repeat1,
   Volume2,
 } from 'lucide-react';
 import { DynamicMeshCanvas } from '../../design-system/DynamicMeshCanvas';
@@ -23,6 +26,13 @@ function formatTime(ms: number): string {
 export function FullscreenPlayer() {
   const {
     fullscreenOpen,
+    fullscreenPanel,
+    shuffle,
+    repeatMode,
+    toggleShuffle,
+    cycleRepeat,
+    selectTrack,
+    busyPlayback,
     tracks,
     currentIndex,
     isPlaying,
@@ -54,7 +64,7 @@ export function FullscreenPlayer() {
         reducedTransparency={reduceTransparency}
       />
 
-      <div className="relative z-10 flex items-center justify-center pt-4">
+      <div className="relative z-10 flex shrink-0 items-center justify-center gap-3 pt-4">
         <button
           type="button"
           onClick={() => setFullscreenOpen(false)}
@@ -64,10 +74,12 @@ export function FullscreenPlayer() {
           <ChevronDown size={16} />
           收起播放器
         </button>
+        <button type="button" aria-label="查看歌词" onClick={() => setFullscreenOpen(true, 'lyrics')} className={`rounded-full p-2 ${fullscreenPanel === 'lyrics' ? 'bg-white/25' : 'bg-white/10'}`}><MessageSquareQuote size={17} /></button>
+        <button type="button" aria-label="查看队列" onClick={() => setFullscreenOpen(true, 'queue')} className={`rounded-full p-2 ${fullscreenPanel === 'queue' ? 'bg-white/25' : 'bg-white/10'}`}><ListMusic size={17} /></button>
       </div>
 
-      <div className="relative z-10 mx-auto grid w-full max-w-[1160px] flex-1 grid-cols-1 items-center gap-12 px-10 pb-10 lg:grid-cols-2">
-        <div className="mx-auto flex w-full max-w-[400px] flex-col">
+      <div className="fullscreen-content relative z-10 mx-auto grid w-full max-w-[1160px] min-h-0 flex-1 items-center overflow-y-auto">
+        <div className="full-track mx-auto flex w-full min-w-0 flex-col">
           {track.artworkUri ? (
             <img
               src={track.artworkUri}
@@ -92,13 +104,7 @@ export function FullscreenPlayer() {
               <h2 className="truncate text-[22px] font-bold tracking-tight">{track.title}</h2>
               <p className="truncate text-[15px] text-white/70">{track.artist}</p>
             </div>
-            <button
-              type="button"
-              aria-label="收藏歌曲"
-              className="rounded-full bg-white/15 p-2.5 backdrop-blur-md transition hover:bg-white/25"
-            >
-              <Star size={18} />
-            </button>
+
           </div>
 
           <div className="mt-5">
@@ -121,12 +127,13 @@ export function FullscreenPlayer() {
           </div>
 
           <div className="mt-6 flex items-center justify-between px-4">
-            <Shuffle size={18} className="opacity-70" />
+            <button type="button" aria-label="全屏随机播放" onClick={toggleShuffle} className={shuffle ? 'text-rose-300' : 'opacity-70'}><Shuffle size={18} /></button>
             <button type="button" onClick={prevTrack} aria-label="上一首">
               <SkipBack size={28} fill="currentColor" />
             </button>
             <button
               type="button"
+              disabled={busyPlayback}
               onClick={togglePlayPause}
               aria-label={isPlaying ? '暂停' : '播放'}
               className="flex h-14 w-14 items-center justify-center rounded-full bg-white/20 backdrop-blur-md transition hover:bg-white/30 active:scale-95"
@@ -140,7 +147,7 @@ export function FullscreenPlayer() {
             <button type="button" onClick={nextTrack} aria-label="下一首">
               <SkipForward size={28} fill="currentColor" />
             </button>
-            <Repeat size={18} className="opacity-70" />
+            <button type="button" aria-label="全屏循环模式" onClick={cycleRepeat} className={repeatMode === 'off' ? 'opacity-70' : 'text-rose-300'}>{repeatMode === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}</button>
           </div>
 
           <div className="mt-5 flex items-center gap-3 px-4 text-white/75">
@@ -158,14 +165,16 @@ export function FullscreenPlayer() {
           </div>
         </div>
 
-        <KaraokeLyricsView
+        {fullscreenPanel === 'queue' ? <section className="full-queue min-h-0 self-stretch overflow-y-auto py-4">
+          <h2 className="mb-4 text-lg font-semibold">播放队列 · {tracks.length} 首</h2>
+          {tracks.map((item, index) => <button type="button" key={`${item.id}-${index}`} onClick={() => selectTrack(index)} className={`flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left hover:bg-white/10 ${index === currentIndex ? 'bg-white/15' : ''}`}><Music2 size={18}/><div className="min-w-0"><div className="truncate text-sm font-semibold">{item.title}</div><div className="truncate text-xs text-white/70">{item.artist}</div></div></button>)}
+        </section> : <KaraokeLyricsView
           lyrics={lyrics}
           positionMs={positionMs}
           onSeek={seek}
-          onAdjustOffset={(delta) =>
-            setLyrics({ ...lyrics, offsetMs: lyrics.offsetMs + delta })
-          }
-        />
+          onAdjustOffset={(delta) => setLyrics({ ...lyrics, offsetMs: lyrics.offsetMs + delta })}
+        />}
+
       </div>
     </div>
   );

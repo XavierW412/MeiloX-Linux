@@ -26,6 +26,8 @@ type Aes128CbcEnc = cbc::Encryptor<Aes128>;
 pub enum CodecError {
     #[error("invalid weapi key length (expected 16 ASCII bytes)")]
     InvalidWeapiKey,
+    #[error("invalid api mode JSON object payload")]
+    InvalidApiPayload,
     #[error("eapi AES decryption failed")]
     DecryptFailed,
 }
@@ -39,6 +41,40 @@ pub struct EapiEncoded {
 pub struct WeapiEncoded {
     pub params_base64: String,
     pub enc_sec_key_hex: String,
+}
+
+/// Encodes a NetEase `api` JSON object body into `application/x-www-form-urlencoded` form pairs.
+///
+/// The official `.meisource` plugin emits `Content-Type: application/json` with a JSON string
+/// payload for all `netease.transport` modes; the host codec converts `api` mode payloads into
+/// flat form fields (serializing nested objects/arrays as compact JSON and omitting `null`).
+pub fn encode_api_form_fields(json_body: &str) -> Result<Vec<(String, String)>, CodecError> {
+    let trimmed = json_body.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(trimmed).map_err(|_| CodecError::InvalidApiPayload)?;
+    let Some(map) = value.as_object() else {
+        return Err(CodecError::InvalidApiPayload);
+    };
+    let mut pairs = Vec::with_capacity(map.len());
+    for (key, val) in map {
+        match val {
+            serde_json::Value::Null => {}
+            serde_json::Value::String(s) => pairs.push((key.clone(), s.clone())),
+            serde_json::Value::Bool(b) => {
+                pairs.push((key.clone(), if *b { "true" } else { "false" }.to_owned()));
+            }
+            serde_json::Value::Number(n) => pairs.push((key.clone(), n.to_string())),
+            serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
+                let serialized =
+                    serde_json::to_string(val).map_err(|_| CodecError::InvalidApiPayload)?;
+                pairs.push((key.clone(), serialized));
+            }
+        }
+    }
+    Ok(pairs)
 }
 
 /// Encodes a NetEase `eapi` request payload using MD5 digest + AES-128-ECB (PKCS7).
@@ -138,5 +174,20 @@ mod tests {
                 .chars()
                 .all(|c| c.is_ascii_hexdigit())
         );
+    }
+
+    #[test]
+    fn api_form_encoder_flattens_primitives_serializes_nested_and_omits_nulls() {
+        let pairs = encode_api_form_fields(
+            r#"{"s":"晴天","type":1,"csrf_token":null,"total":true,"ids":[1,2],"meta":{"a":1}}"#,
+        )
+        .expect("encode api form");
+        assert!(pairs.contains(&("s".into(), "晴天".into())));
+        assert!(pairs.contains(&("type".into(), "1".into())));
+        assert!(pairs.contains(&("total".into(), "true".into())));
+        assert!(pairs.contains(&("ids".into(), "[1,2]".into())));
+        assert!(pairs.contains(&("meta".into(), r#"{"a":1}"#.into())));
+        assert!(!pairs.iter().any(|(k, _)| k == "csrf_token"));
+        assert!(encode_api_form_fields("[1,2,3]").is_err());
     }
 }

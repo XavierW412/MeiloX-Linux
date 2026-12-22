@@ -9,6 +9,8 @@ pub use decoder::{AudioDecoder, AudioSpec, DecodeError};
 pub use dsp::EqualizerBank;
 pub use engine::AudioEngine;
 
+use std::hash::{BuildHasher, RandomState};
+
 use meilox_model::{PlaybackStatus, QueueSnapshot, RepeatMode, Track};
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +46,7 @@ pub struct PlaybackEngineState {
     pub shuffle_enabled: bool,
     pub volume: f32,
     pub equalizer: EqualizerState,
+    pub error: Option<String>,
 }
 
 impl Default for PlaybackEngineState {
@@ -58,12 +61,14 @@ impl Default for PlaybackEngineState {
             shuffle_enabled: false,
             volume: 0.85,
             equalizer: EqualizerState::default(),
+            error: None,
         }
     }
 }
 
 pub struct PlaybackController {
     state: PlaybackEngineState,
+    shuffle_order: Vec<usize>,
 }
 
 impl PlaybackController {
@@ -71,7 +76,7 @@ impl PlaybackController {
         let valid_index = snapshot
             .current_index
             .filter(|&idx| idx < snapshot.items.len());
-        Self {
+        let mut controller = Self {
             state: PlaybackEngineState {
                 status: if valid_index.is_some() {
                     PlaybackStatus::Paused
@@ -86,8 +91,12 @@ impl PlaybackController {
                 shuffle_enabled: snapshot.shuffle_enabled,
                 volume: snapshot.volume.clamp(0.0, 1.0),
                 equalizer: EqualizerState::default(),
+                error: None,
             },
-        }
+            shuffle_order: Vec::new(),
+        };
+        controller.reset_shuffle_order();
+        controller
     }
 
     pub fn state(&self) -> &PlaybackEngineState {
@@ -106,6 +115,7 @@ impl PlaybackController {
     }
 
     pub fn set_queue(&mut self, items: Vec<Track>, start_index: usize) {
+        self.state.error = None;
         self.state.queue = items;
         if self.state.queue.is_empty() {
             self.state.current_index = None;
@@ -115,6 +125,32 @@ impl PlaybackController {
             self.state.current_index = Some(start_index.min(self.state.queue.len() - 1));
             self.state.status = PlaybackStatus::Playing;
             self.state.position_ms = 0;
+        }
+        self.reset_shuffle_order();
+    }
+
+    pub fn set_error(&mut self, error: Option<String>) {
+        self.state.error = error;
+    }
+
+    pub fn set_current_quality_label(&mut self, quality: Option<String>) {
+        if let Some(idx) = self.state.current_index
+            && let Some(track) = self.state.queue.get_mut(idx)
+        {
+            track.quality_label = quality;
+        }
+    }
+
+    fn reset_shuffle_order(&mut self) {
+        self.shuffle_order = (0..self.state.queue.len()).collect();
+        if self.state.shuffle_enabled {
+            let random = RandomState::new();
+            self.shuffle_order.sort_by_key(|index| {
+                (
+                    Some(*index) != self.state.current_index,
+                    random.hash_one(index),
+                )
+            });
         }
     }
 
@@ -171,26 +207,40 @@ impl PlaybackController {
 
     pub fn toggle_shuffle(&mut self) {
         self.state.shuffle_enabled = !self.state.shuffle_enabled;
+        self.reset_shuffle_order();
+    }
+
+    pub fn advance_after_finished(&mut self) -> Option<&Track> {
+        if self.state.repeat_mode == RepeatMode::One && self.state.current_index.is_some() {
+            self.state.position_ms = 0;
+            return self.current_track();
+        }
+        self.next_track()
     }
 
     pub fn next_track(&mut self) -> Option<&Track> {
-        let len = self.state.queue.len();
-        if len == 0 {
-            return None;
+        let current = self
+            .shuffle_order
+            .iter()
+            .position(|index| Some(*index) == self.state.current_index);
+        let next = if let Some(position) = current {
+            self.shuffle_order.get(position + 1).or_else(|| {
+                (self.state.repeat_mode == RepeatMode::All)
+                    .then(|| self.shuffle_order.first())
+                    .flatten()
+            })
+        } else {
+            self.shuffle_order.first()
         }
-        let next = match (self.state.current_index, self.state.repeat_mode) {
-            (Some(idx), RepeatMode::One) => Some(idx),
-            (Some(idx), RepeatMode::All) => Some((idx + 1) % len),
-            (Some(idx), RepeatMode::Off) if idx + 1 < len => Some(idx + 1),
-            (None, _) => Some(0),
-            _ => None,
-        };
-        if let Some(idx) = next {
-            self.state.current_index = Some(idx);
+        .copied();
+        if let Some(index) = next {
+            self.state.current_index = Some(index);
             self.state.position_ms = 0;
             self.state.status = PlaybackStatus::Playing;
         } else {
             self.state.status = PlaybackStatus::Stopped;
+            self.state.position_ms = 0;
+            return None;
         }
         self.current_track()
     }
@@ -202,12 +252,18 @@ impl PlaybackController {
         }
         if self.state.position_ms > 3_000 {
             self.state.position_ms = 0;
+            self.state.status = PlaybackStatus::Playing;
             return self.current_track();
         }
-        let prev = match (self.state.current_index, self.state.repeat_mode) {
-            (Some(0), RepeatMode::All) => len - 1,
-            (Some(idx), _) => idx.saturating_sub(1),
-            (None, _) => 0,
+        let position = self
+            .shuffle_order
+            .iter()
+            .position(|index| Some(*index) == self.state.current_index)
+            .unwrap_or(0);
+        let prev = if position == 0 && self.state.repeat_mode == RepeatMode::All {
+            self.shuffle_order[len - 1]
+        } else {
+            self.shuffle_order[position.saturating_sub(1)]
         };
         self.state.current_index = Some(prev);
         self.state.position_ms = 0;
@@ -250,6 +306,23 @@ mod tests {
             explicit: false,
             local_path: None,
         }
+    }
+
+    #[test]
+    fn end_of_queue_stops_and_shuffle_visits_each_track_once() {
+        let mut ctrl = PlaybackController::from_snapshot(QueueSnapshot::default());
+        ctrl.set_queue(
+            vec![sample_track("1"), sample_track("2"), sample_track("3")],
+            0,
+        );
+        ctrl.toggle_shuffle();
+        let mut visited = vec![ctrl.current_track().unwrap().track_id.clone()];
+        while let Some(track) = ctrl.advance_after_finished() {
+            visited.push(track.track_id.clone());
+        }
+        visited.sort();
+        assert_eq!(visited, ["1", "2", "3"]);
+        assert_eq!(ctrl.state().status, PlaybackStatus::Stopped);
     }
 
     #[test]

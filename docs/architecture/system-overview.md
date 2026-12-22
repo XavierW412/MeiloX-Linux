@@ -1,5 +1,7 @@
 # System Architecture Overview
 
+> 下图描述目标分层。现有实现差距见[源码索引](../references.md)，登录、媒体库、IPC 和播放并发的实施约定见[账号与播放架构](account-playback.md)。
+
 ## Layered Topology
 
 MeiloX-Linux enforces a strict two-tier separation:

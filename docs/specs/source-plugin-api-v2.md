@@ -1,5 +1,7 @@
 # MeiloX `.meisource` Plugin Host Specification (API 1 & API 2 Parity)
 
+> 本文定义兼容目标。实际支持状态须按[网易云发布包清单](netease-inventory.md)、[登录契约](netease-session.md)及[验收矩阵](../roadmap/verification-matrix.md)逐项验证。
+
 MeiloX-Linux implements the upstream [MeiloX Source Plugin Specification](https://github.com/MeiloX/MeiloX/blob/main/docs/source-plugin-spec.md) so community packages from `MeiloX-Source-Registry` work seamlessly on desktop.
 
 ## Archive & Manifest Validation Rules

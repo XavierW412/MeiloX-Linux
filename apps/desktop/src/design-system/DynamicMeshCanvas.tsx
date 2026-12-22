@@ -58,7 +58,7 @@ export function DynamicMeshCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
-    if (reducedTransparency) return;
+    if (reducedTransparency || paused || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'low-power' });
@@ -69,21 +69,31 @@ export function DynamicMeshCanvas({
       if (!shader) return null;
       gl.shaderSource(shader, source);
       gl.compileShader(shader);
-      return gl.getShaderParameter(shader, gl.COMPILE_STATUS) ? shader : null;
+      if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return shader;
+      gl.deleteShader(shader);
+      return null;
     };
 
     const vs = compile(gl.VERTEX_SHADER, VERT_SHADER);
     const fs = compile(gl.FRAGMENT_SHADER, FRAG_SHADER);
-    if (!vs || !fs) return;
+    if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      return;
+    }
 
     const program = gl.createProgram();
-    if (!program) return;
+    if (!program) { gl.deleteShader(vs); gl.deleteShader(fs); return; }
     gl.attachShader(program, vs);
     gl.attachShader(program, fs);
     gl.linkProgram(program);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { gl.deleteProgram(program); return; }
     gl.useProgram(program);
 
     const buf = gl.createBuffer();
+    if (!buf) { gl.deleteProgram(program); return; }
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(
       gl.ARRAY_BUFFER,
@@ -105,6 +115,7 @@ export function DynamicMeshCanvas({
     const start = performance.now();
     const render = (now: number) => {
       if (document.hidden || paused) {
+        rafId = 0;
         return;
       }
       // Keep canvas low-res (320x180) and smoothly upscaled by GPU for near-zero GPU overhead
@@ -119,9 +130,8 @@ export function DynamicMeshCanvas({
     };
 
     const onVisibility = () => {
-      if (!document.hidden && !paused) {
-        rafId = requestAnimationFrame(render);
-      }
+      if (document.hidden) { cancelAnimationFrame(rafId); rafId = 0; }
+      else if (!rafId && !paused) { rafId = requestAnimationFrame(render); }
     };
     document.addEventListener('visibilitychange', onVisibility);
     rafId = requestAnimationFrame(render);
@@ -129,6 +139,8 @@ export function DynamicMeshCanvas({
     return () => {
       cancelAnimationFrame(rafId);
       document.removeEventListener('visibilitychange', onVisibility);
+      gl.deleteBuffer(buf);
+      gl.deleteProgram(program);
     };
   }, [colors, paused, reducedTransparency]);
 

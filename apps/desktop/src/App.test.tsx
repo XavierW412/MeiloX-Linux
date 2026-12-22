@@ -1,48 +1,384 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+import * as bridge from './api/bridge';
+import { usePlayerStore } from './stores/usePlayerStore';
 import { DesktopLyricsWindow } from './windows/DesktopLyricsWindow';
 
-describe('MeiloX-Linux Desktop Shell', () => {
-  it('renders Apple Music Liquid Glass sidebar and mini player', () => {
+vi.mock('./api/bridge', async (importOriginal) => ({
+  ...await importOriginal<typeof bridge>(),
+  fetchBootstrapState: vi.fn(),
+  fetchPlaybackState: vi.fn(),
+  subscribePlaybackState: vi.fn(async () => () => {}),
+  subscribeSessionState: vi.fn(async () => () => {}),
+  subscribeLoginState: vi.fn(async () => () => {}),
+  startQrLoginIpc: vi.fn(),
+  cancelQrLoginIpc: vi.fn(async () => null),
+  getQrLoginStateIpc: vi.fn(),
+  startWebLoginIpc: vi.fn(async () => 'web-auth-1'),
+  cancelWebLoginIpc: vi.fn(async () => {}),
+  recheckSourceSessionIpc: vi.fn(async () => null),
+  listLikedTracksIpc: vi.fn(),
+  listUserPlaylistsIpc: vi.fn(),
+  getPlaylistDetailIpc: vi.fn(),
+  hydratePlaylistTracksIpc: vi.fn(),
+  getTrackLyricsIpc: vi.fn(),
+  playTracksIpc: vi.fn(),
+  scanLocalFolderIpc: vi.fn(),
+  ensureOfficialSourceIpc: vi.fn(),
+  commitStagedSourceIpc: vi.fn(),
+  toggleSourceEnabledIpc: vi.fn(),
+  previewMeisourceFileIpc: vi.fn(),
+  chooseMusicPathIpc: vi.fn(),
+  logoutSourceAccountIpc: vi.fn(),
+}));
+
+const track: bridge.TrackDto = {
+  providerId: 'local', trackId: 'test/0001', title: '测试音频', artists: [{ name: '测试歌手' }],
+  durationMs: 240_000, explicit: false, localPath: '/tmp/test.wav',
+};
+const playback: bridge.PlaybackEngineStateDto = {
+  status: 'paused', queue: [track], currentIndex: 0, positionMs: 1200, energy: 0,
+  repeatMode: 'off', shuffleEnabled: false, volume: 0.8,
+  equalizer: { enabled: false, gainsDb: Array(10).fill(0) },
+};
+const boot: bridge.BootstrapPayloadDto = {
+  platform: { os: 'linux', session: 'wayland', supportsMpris2: true, colorScheme: 'nopreference' },
+  playback, localFolders: ['/tmp'], localTracks: [track], installedSources: [], sessions: [], stateSeq: 1,
+};
+const lyrics: bridge.LyricsDocumentDto = {
+  sourceName: 'test-lrc', isWordByWord: true, offsetMs: 0,
+  lines: [{ startMs: 1000, endMs: 2000, text: '歌词测试', translation: '翻译测试', voice: 'main', syllables: [{ startMs: 1000, durationMs: 1000, text: '歌词测试' }] }],
+};
+
+beforeEach(() => {
+  usePlayerStore.setState(usePlayerStore.getInitialState(), true);
+  vi.clearAllMocks();
+  vi.mocked(bridge.fetchBootstrapState).mockResolvedValue(boot);
+  vi.mocked(bridge.fetchPlaybackState).mockResolvedValue(playback);
+  vi.mocked(bridge.getTrackLyricsIpc).mockResolvedValue(lyrics);
+  vi.mocked(bridge.playTracksIpc).mockResolvedValue({ ...playback, status: 'playing' });
+  vi.mocked(bridge.startQrLoginIpc).mockResolvedValue({
+    attemptId: 1,
+    packageId: 'org.meilox.source.netease',
+    stage: 'waiting_scan',
+    qrMatrix: { size: 37, svgPath: 'M0 0h7v1h-7z' },
+    message: '请使用网易云音乐 App 扫码登录',
+    retryable: false,
+  });
+});
+
+describe('MeiloX-Linux Desktop Shell (MeloXDesktop V10)', () => {
+  it('renders MeloXDesktop sidebar, bottom account row, and floating bottom bar when track is loaded', async () => {
     render(<App />);
-    expect(screen.getByText('MeiloX')).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '播放' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '账户与登录' })).toBeInTheDocument();
+    expect(await screen.findAllByText('测试音频')).not.toHaveLength(0);
+    expect(screen.getByRole('button', { name: '播放' })).toBeEnabled();
   });
 
-  it('opens fullscreen dynamic player with word-by-word karaoke lyrics and controls', () => {
+  it('hides the bottom player bar completely when queue is empty', async () => {
+    vi.mocked(bridge.fetchBootstrapState).mockResolvedValue({
+      ...boot,
+      localTracks: [],
+      playback: { ...playback, queue: [], currentIndex: null, status: 'stopped' },
+    });
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: '展开逐字歌词' }));
+    await screen.findByText('曲库还是空的，添加一个本地音乐目录即可开始播放。');
+    expect(screen.queryByRole('button', { name: '播放' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '打开沉浸播放页' })).not.toBeInTheDocument();
+  });
+
+  it('toggles 258px right lyrics/queue panel and opens immersive fullscreen player', async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '切换歌词侧栏' })).toBeEnabled());
+
+    fireEvent.click(screen.getByRole('button', { name: '切换歌词侧栏' }));
+    expect(screen.getByRole('complementary', { name: '歌词侧栏' })).toBeInTheDocument();
+    expect(await screen.findByText('歌词测试')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '切换播放队列侧栏' }));
+    expect(screen.getByRole('complementary', { name: '播放队列侧栏' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '关闭右侧面板' }));
+    expect(screen.queryByRole('complementary', { name: '播放队列侧栏' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '打开沉浸播放页' }));
     expect(screen.getByRole('dialog', { name: '全屏播放器' })).toBeInTheDocument();
-    expect(screen.getByText('ティル')).toBeInTheDocument();
-    expect(screen.getByLabelText('音量')).toBeInTheDocument();
-
-    // Test translation toggle & lyric timing offset adjustment
-    expect(screen.getByText('遥远的梦幻岛')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '切换翻译歌词' }));
-    expect(screen.queryByText('遥远的梦幻岛')).not.toBeInTheDocument();
-
+    expect(screen.queryByText('翻译测试')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '歌词延后 100ms' }));
     expect(screen.getByText('+100ms')).toBeInTheDocument();
   });
 
-  it('switches to Local Music scanner, 10-band Equalizer settings, and Sources Marketplace', () => {
+  it('opens login modal when guest clicks bottom sidebar row and account modal when authenticated', async () => {
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: '本地音乐' }));
+    await screen.findByText('本地曲库');
+    fireEvent.click(screen.getByRole('button', { name: '账户与登录' }));
+    expect(screen.getByRole('dialog', { name: '登录网易云音乐' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog', { name: '登录网易云音乐' })).not.toBeInTheDocument();
+    expect(bridge.cancelQrLoginIpc).toHaveBeenCalled();
+
+    act(() => {
+      usePlayerStore.getState().applySessionUpdate({
+        packageId: 'org.meilox.source.netease',
+        providerId: 'netease',
+        status: 'authenticated',
+        account: { accountId: '10086', displayName: '测试用户' },
+        sessionEpoch: 1,
+        sourceRevision: 1,
+        vaultMode: 'private_key_file',
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: '账户：测试用户' }));
+    expect(screen.getByRole('dialog', { name: '账户' })).toBeInTheDocument();
+    expect(screen.getByText('退出登录')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    expect(screen.queryByRole('dialog', { name: '账户' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: '本地音乐' })[0]);
     expect(screen.getByText('本地音乐目录扫描')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
     expect(screen.getByText('10 段参量均衡器 (Rust Biquad DSP)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: /深色模式/ }));
+    expect(document.documentElement).toHaveClass('dark');
+    fireEvent.click(screen.getByRole('checkbox', { name: /减弱透明度/ }));
+    expect(document.documentElement).toHaveClass('reduce-transparency');
 
     fireEvent.click(screen.getByRole('button', { name: '音源插件' }));
     expect(screen.getByText('MeiloX 官方插件市场 (MeiloX-Source-Registry)')).toBeInTheDocument();
   });
 
-  it('renders Desktop Floating Lyrics window with lock toggle', () => {
+  it('renders crisp QR code in LoginModal, supports refresh & SMS platform limit disclosure, and closes cleanly on auth', async () => {
+    let loginHandler: ((snap: bridge.QrLoginSnapshotDto) => void) | undefined;
+    vi.mocked(bridge.subscribeLoginState).mockImplementation(async (cb) => {
+      loginHandler = cb;
+      return () => {};
+    });
+    const neteaseSource: bridge.InstalledSourceSummaryDto = {
+      packageId: 'org.meilox.source.netease',
+      providerId: 'netease',
+      name: '网易云音乐',
+      author: 'MeiloX contributors',
+      version: '0.1.23',
+      apiVersion: 2,
+      enabled: true,
+      capabilities: ['feature.invoke'],
+      networkGrants: ['music.163.com'],
+      sha256: 'abc',
+    };
+    vi.mocked(bridge.fetchBootstrapState).mockResolvedValue({
+      ...boot,
+      installedSources: [neteaseSource],
+    });
+
+    render(<App />);
+    await screen.findByText('本地曲库');
+    fireEvent.click(screen.getByRole('button', { name: '账户与登录' }));
+
+    expect(await screen.findByRole('img', { name: '网易云音乐扫码登录二维码' })).toBeInTheDocument();
+    expect(screen.getByText('请使用网易云音乐 App 扫码登录')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: '短信登录' }));
+    expect(screen.getByText('Linux 桌面端暂不支持短信验证码登录')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '返回扫码登录' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '刷新二维码' }));
+    expect(bridge.startQrLoginIpc).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      loginHandler?.({
+        attemptId: 2,
+        packageId: 'org.meilox.source.netease',
+        stage: 'authenticated',
+        message: '已登录：真实用户',
+        retryable: false,
+        account: { accountId: '42', displayName: '真实用户' },
+      });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '登录网易云音乐' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('reports playback failures and hides bottom bar when queue is cleared', async () => {
+    render(<App />);
+    await waitFor(() => expect(usePlayerStore.getState().lyrics.lines).toHaveLength(1));
+    vi.mocked(bridge.playTracksIpc).mockRejectedValue('文件无法读取');
+    act(() => usePlayerStore.getState().selectTrack(0));
+    expect(await screen.findByRole('alert')).toHaveTextContent('文件无法读取');
+    act(() => usePlayerStore.getState().applyCorePlayback({ ...playback, queue: [], currentIndex: null, status: 'stopped' }));
+    expect(usePlayerStore.getState().lyrics.lines).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: '播放' })).not.toBeInTheDocument();
+  });
+
+  it('renders the actual floating lyrics and lock control', async () => {
     render(<DesktopLyricsWindow />);
-    expect(screen.getByText('遥かティルナノーグ')).toBeInTheDocument();
+    expect(await screen.findByText('歌词测试')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '锁定悬浮歌词' }));
     expect(screen.getByRole('button', { name: '解锁悬浮歌词' })).toBeInTheDocument();
+  });
+
+  it('acquires official NetEase source with permission approval without manual cookie entry', async () => {
+    const installedSummary: bridge.InstalledSourceSummaryDto = {
+      packageId: 'org.meilox.source.netease',
+      providerId: 'netease',
+      name: '网易云音乐',
+      author: 'MeiloX contributors',
+      version: '0.1.23',
+      apiVersion: 2,
+      enabled: true,
+      capabilities: ['catalog.search', 'feature.invoke'],
+      networkGrants: ['music.163.com'],
+      sha256: '89da08e05161c0f6a9218dee7a8f68e130f689e1027823cad532137a40937c48',
+      sourceRevision: 1,
+      storagePermission: true,
+      effectGrants: ['web.auth'],
+      nativeSdkGrants: ['netease.transport'],
+      installOrigin: 'official_registry',
+      repository: 'https://github.com/MeiloX/MeiloX-Netease-Source',
+    };
+    vi.mocked(bridge.ensureOfficialSourceIpc).mockResolvedValue({
+      status: 'needs_approval',
+      packageId: 'org.meilox.source.netease',
+      providerId: 'netease',
+      preview: {
+        packageId: 'org.meilox.source.netease',
+        providerId: 'netease',
+        name: '网易云音乐',
+        author: 'MeiloX contributors',
+        version: '0.1.23',
+        apiVersion: 2,
+        sha256: installedSummary.sha256,
+        origin: 'official_registry',
+        repository: 'https://github.com/MeiloX/MeiloX-Netease-Source',
+        permissions: {
+          network: ['music.163.com'],
+          storage: true,
+          effects: ['web.auth'],
+          nativeSdks: ['netease.transport'],
+        },
+        permissionDiff: {
+          addedNetwork: ['music.163.com'],
+          removedNetwork: [],
+          addedEffects: ['web.auth'],
+          removedEffects: [],
+          addedNativeSdks: ['netease.transport'],
+          removedNativeSdks: [],
+          storageChanged: [false, true],
+        },
+        requiresPermissionApproval: true,
+        alreadyInstalledSameHash: false,
+      },
+      message: '已从官方仓库核验 网易云音乐 v0.1.23，请确认来源、摘要与权限后安装',
+      availableActions: ['approve_and_install', 'import_offline_file', 'continue_local'],
+      installedSources: [],
+    });
+    vi.mocked(bridge.commitStagedSourceIpc).mockResolvedValue([installedSummary]);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '登录网易云音乐' }));
+
+    expect(await screen.findByRole('region', { name: '音源核验与权限确认' })).toBeInTheDocument();
+    expect(screen.getByText(/89da08e05161c0f6a9218dee7a8f68e130f689e1027823cad532137a40937c48/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '确认权限并安装' }));
+
+    await waitFor(() => expect(bridge.commitStagedSourceIpc).toHaveBeenCalledWith(
+      'org.meilox.source.netease',
+      installedSummary.sha256,
+    ));
+    expect(usePlayerStore.getState().activeSource).toBe('netease');
+  });
+
+  it('offers deterministic recovery actions when offline while keeping local music usable', async () => {
+    vi.mocked(bridge.ensureOfficialSourceIpc).mockResolvedValueOnce({
+      status: 'offline',
+      packageId: 'org.meilox.source.netease',
+      providerId: 'netease',
+      message: '当前无法连接官方音源仓库。请重试、从本地导入或继续使用本地音乐',
+      availableActions: ['retry', 'import_offline_file', 'continue_local'],
+      installedSources: [],
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '登录网易云音乐' }));
+    expect(await screen.findByRole('button', { name: '重试获取' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '从本地导入 .meisource' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '继续使用本地音乐' }));
+    expect(screen.getByText('本地音乐目录扫描')).toBeInTheDocument();
+  });
+
+  it('browses created/saved playlists, opens playlist detail with pagination & duplicates, and plays clicked row', async () => {
+    vi.mocked(bridge.fetchBootstrapState).mockResolvedValue({
+      ...boot,
+      sessions: [{
+        packageId: 'org.meilox.source.netease',
+        providerId: 'netease',
+        status: 'authenticated',
+        account: { accountId: '999', displayName: '乐迷甲' },
+        sessionEpoch: 2,
+        sourceRevision: 1,
+        vaultMode: 'private_key_file',
+      }],
+    });
+    vi.mocked(bridge.listUserPlaylistsIpc).mockImplementation(async ({ kind }) => ({
+      items: [{
+        providerId: 'netease',
+        playlistId: kind === 'created' ? 'pl-created-1' : 'pl-saved-1',
+        title: kind === 'created' ? '我的自建歌单' : '我的收藏歌单',
+        creatorName: kind === 'created' ? '乐迷甲' : '精选电台',
+        trackCount: 35,
+        editableActions: [],
+        isLikedPlaylist: false,
+      }],
+      hasMore: false,
+      nextOffset: 1,
+    }));
+    const t1: bridge.TrackDto = {
+      providerId: 'netease', trackId: '1001', title: '曲目一',
+      artists: [{ name: '歌手A' }], album: { title: '专辑A' }, durationMs: 210_000, explicit: false,
+    };
+    const t2: bridge.TrackDto = {
+      providerId: 'netease', trackId: '1002', title: '曲目二',
+      artists: [{ name: '歌手B' }], album: { title: '专辑B' }, durationMs: 185_000, explicit: false,
+    };
+    vi.mocked(bridge.getPlaylistDetailIpc).mockResolvedValue({
+      playlist: {
+        providerId: 'netease', playlistId: 'pl-created-1', title: '我的自建歌单',
+        creatorName: '乐迷甲', trackCount: 3, playCount: 12000, editableActions: [], isLikedPlaylist: false,
+      },
+      trackIds: ['1001', '1002', '1001'],
+      tracks: [t1, t2],
+      unavailableIndices: [],
+      supportsCatalogBatch: true,
+      catalogBatchSize: 1000,
+      hasMorePagedTracks: false,
+    });
+    vi.mocked(bridge.hydratePlaylistTracksIpc).mockResolvedValue({
+      offset: 2,
+      tracks: [t1],
+      unavailableIndices: [],
+      hasMore: false,
+      nextOffset: 3,
+    });
+
+    render(<App />);
+    await screen.findByText('本地曲库');
+    fireEvent.click(screen.getByRole('button', { name: '收藏歌单' }));
+    expect(await screen.findByText('我的自建歌单')).toBeInTheDocument();
+    expect(await screen.findByText('我的收藏歌单')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '打开歌单 我的自建歌单' }));
+    expect(await screen.findByText('曲目一')).toBeInTheDocument();
+    expect(screen.getByText('曲目二')).toBeInTheDocument();
+
+    // Load second page containing duplicate track t1 at row 3
+    fireEvent.click(screen.getByRole('button', { name: /加载更多/ }));
+    await waitFor(() => expect(screen.getAllByText('曲目一')).toHaveLength(2));
+
+    // Clicking row 2 plays with exact index 1
+    fireEvent.click(screen.getByText('曲目二'));
+    expect(bridge.playTracksIpc).toHaveBeenCalledWith([t1, t2, t1], 1);
   });
 });

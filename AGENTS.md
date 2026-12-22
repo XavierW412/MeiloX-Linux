@@ -2,6 +2,8 @@
 
 This repository is designed for **100% AI-native, spec-driven development**. Every agent working in this workspace must follow these rules strictly.
 
+> **Active Handoff Entrypoint**: Start at [`docs/README.md`](docs/README.md) and execute tasks in dependency order from [`docs/roadmap/delivery.md`](docs/roadmap/delivery.md). Functional parity follows Android `MeiloX/MeiloX` + official NetEase `.meisource`, while desktop UI/UX replicates upstream [`youshen2/MeloX` (`MeloXDesktop`)](docs/specs/melox-desktop.md) (superseding the legacy `design-system-liquid-glass.md` layout).
+
 ## 1. Architectural Invariants (Non-Negotiable)
 
 1. **Headless Core Separation**: All domain models, playback logic, audio decoding, QuickJS plugin execution, SQLite persistence, lyric parsing, and Linux platform hooks MUST live inside `crates/*` with **zero dependency on Tauri, React, or DOM APIs**.
@@ -14,10 +16,12 @@ This repository is designed for **100% AI-native, spec-driven development**. Eve
 
 ## 2. Repository Map
 
-- `docs/architecture/` — System topology, IPC contracts, sandbox & audio architecture.
+- `docs/README.md` — Active AI development handoff entrypoint, priority rules, and starter prompt.
+- `docs/references.md` — Current dirty-worktree baseline and pinned upstream source index (`MeiloX`, `MeiloX-Netease-Source`, `MeloXDesktop`, `Melodia`).
+- `docs/architecture/` — System topology (`system-overview.md`) and target account/library/IPC/playback lifecycle (`account-playback.md`).
 - `docs/adr/` — Architecture Decision Records; add a new ADR before introducing major dependencies or changing core boundaries.
-- `docs/specs/` — Executable specifications (`.meisource` API 1/2, lyrics engine, Liquid Glass design tokens).
-- `docs/roadmap/` — Milestones (`M0`–`M5`) and verification matrix.
+- `docs/specs/` — Executable specifications: `melox-desktop.md` (active `MeloXDesktop` UI replication spec), `netease-session.md`, `netease-product.md`, `netease-inventory.md`, `source-plugin-api-v2.md`, and archived `design-system-liquid-glass.md`.
+- `docs/roadmap/` — Phased delivery plan (`delivery.md`: `R1`–`R3`, `B00`–`G10`), executable verification matrix (`verification-matrix.md`), and milestone status (`milestones.md`).
 - `crates/meilox-model` — Shared domain DTOs & error codes (`serde` + `specta`).
 - `crates/meilox-storage` — SQLite WAL repository, queue snapshot v3, encrypted secret vault, artwork LRU cache.
 - `crates/meilox-plugin` — QuickJS `.meisource` API 1/2 runtime, network policy, `netease.transport` codec, registry client.

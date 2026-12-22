@@ -17,8 +17,8 @@
         "title": "MeiloX",
         "width": 1240,
         "height": 820,
-        "minWidth": 900,
-        "minHeight": 620,
+        "minWidth": 980,
+        "minHeight": 540,
         "resizable": true,
         "decorations": true,
         "transparent": false
@@ -37,7 +37,7 @@
       "icons/128x128@2x.png",
       "icons/icon.png"
     ],
-    "category": "AudioVideo",
+    "category": "Music",
     "shortDescription": "Apple Music Liquid Glass Multi-Source Desktop Music Client",
     "linux": {
       "deb": {

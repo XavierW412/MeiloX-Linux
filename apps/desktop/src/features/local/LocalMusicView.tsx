@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { FolderSearch, Play, RefreshCw } from 'lucide-react';
+import { chooseMusicPathIpc } from '../../api/bridge';
 import { usePlayerStore } from '../../stores/usePlayerStore';
 
-export function LocalMusicView() {
-  const { localFolders, localTracks, scanningLocal, scanLocalFolder, playTrackList } =
+export function LocalMusicView({ showScanner = true }: { showScanner?: boolean }) {
+  const { localFolders, localTracks, scanningLocal, scanLocalFolder, playTrackList, reportError } =
     usePlayerStore();
   const [folderInput, setFolderInput] = useState(localFolders[0] ?? '~/音乐');
 
   return (
     <div className="flex flex-col gap-5">
-      <section className="glass-surface rounded-[20px] p-5">
+      {showScanner && <section className="glass-surface rounded-[20px] p-5">
         <div className="mb-3 flex items-center gap-2 text-[15px] font-semibold">
           <FolderSearch size={18} className="text-[var(--mx-accent)]" />
           本地音乐目录扫描
@@ -19,9 +20,15 @@ export function LocalMusicView() {
             type="text"
             value={folderInput}
             onChange={(e) => setFolderInput(e.target.value)}
-            placeholder="输入音乐目录路径，例如 /home/xavier/音乐"
-            className="min-w-[260px] flex-1 rounded-full bg-[var(--mx-pill-hover)] px-4 py-2 text-[13.5px] outline-none"
+            aria-label="音乐目录"
+            placeholder="输入音乐目录路径"
+            className="min-w-0 flex-1 rounded-full bg-[var(--mx-pill-hover)] px-4 py-2 text-[13.5px] outline-none"
           />
+          <button type="button" disabled={scanningLocal} className="rounded-full bg-[var(--mx-pill-hover)] px-4 py-2 text-sm" onClick={() => {
+            void chooseMusicPathIpc(true).then((path) => {
+              if (path) { setFolderInput(path); void scanLocalFolder(path); }
+            }).catch(reportError);
+          }}>选择目录</button>
           <button
             type="button"
             disabled={scanningLocal}
@@ -41,7 +48,7 @@ export function LocalMusicView() {
             ))}
           </div>
         )}
-      </section>
+      </section>}
 
       <section className="glass-surface overflow-hidden rounded-[20px]">
         <div className="border-b border-black/5 px-5 py-3 text-[13px] font-medium text-[var(--mx-text-muted)] dark:border-white/10">

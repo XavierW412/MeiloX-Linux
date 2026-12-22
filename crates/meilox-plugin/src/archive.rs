@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
-use meilox_model::InstalledSourceSummary;
+use meilox_model::{InstalledSourceSummary, SourceInstallOrigin};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use zip::ZipArchive;
@@ -58,6 +58,16 @@ pub struct InspectedPackage {
 
 impl InspectedPackage {
     pub fn to_summary(&self, enabled: bool) -> InstalledSourceSummary {
+        self.to_summary_with_meta(enabled, 1, SourceInstallOrigin::Unknown, None)
+    }
+
+    pub fn to_summary_with_meta(
+        &self,
+        enabled: bool,
+        source_revision: u64,
+        install_origin: SourceInstallOrigin,
+        repository: Option<String>,
+    ) -> InstalledSourceSummary {
         InstalledSourceSummary {
             package_id: self.manifest.id.clone(),
             provider_id: self.manifest.effective_provider_id().to_owned(),
@@ -69,6 +79,12 @@ impl InspectedPackage {
             capabilities: self.manifest.capabilities.clone(),
             network_grants: self.manifest.permissions.network.clone(),
             sha256: self.sha256.clone(),
+            source_revision,
+            storage_permission: self.manifest.permissions.storage,
+            effect_grants: self.manifest.permissions.effects.clone(),
+            native_sdk_grants: self.manifest.permissions.native_sdks.clone(),
+            install_origin,
+            repository,
         }
     }
 }
@@ -76,6 +92,26 @@ impl InspectedPackage {
 pub fn inspect_meisource_file(path: &Path) -> Result<InspectedPackage, PackageError> {
     let bytes = fs::read(path)?;
     inspect_meisource_bytes(&bytes)
+}
+
+/// Packs a minimal validated `.meisource` archive in memory (used by conformance and integration tests).
+pub fn pack_meisource_bytes(
+    manifest_json: &str,
+    script_source: &str,
+) -> Result<Vec<u8>, PackageError> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        writer.start_file("manifest.json", SimpleFileOptions::default())?;
+        writer.write_all(manifest_json.as_bytes())?;
+        writer.start_file("index.js", SimpleFileOptions::default())?;
+        writer.write_all(script_source.as_bytes())?;
+        writer.finish()?;
+    }
+    Ok(cursor.into_inner())
 }
 
 pub fn inspect_meisource_bytes(bytes: &[u8]) -> Result<InspectedPackage, PackageError> {
@@ -236,5 +272,31 @@ mod tests {
         }
         let err = inspect_meisource_bytes(&cursor.into_inner()).unwrap_err();
         assert!(matches!(err, PackageError::DisallowedPath(_)));
+    }
+
+    #[test]
+    fn rejects_corrupt_zip_and_missing_required_entries() {
+        assert!(matches!(
+            inspect_meisource_bytes(b"not-a-zip-file"),
+            Err(PackageError::InvalidZip(_))
+        ));
+
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            writer
+                .start_file("manifest.json", SimpleFileOptions::default())
+                .expect("start manifest");
+            writer
+                .write_all(
+                    br#"{"id":"org.example.missingjs","name":"NoJS","author":"A","version":"1.0","apiVersion":2,"entry":"index.js"}"#,
+                )
+                .expect("write manifest");
+            writer.finish().expect("finish");
+        }
+        assert!(matches!(
+            inspect_meisource_bytes(&cursor.into_inner()),
+            Err(PackageError::MissingRequiredFile("index.js"))
+        ));
     }
 }

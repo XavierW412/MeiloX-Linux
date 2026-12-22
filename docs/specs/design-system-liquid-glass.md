@@ -1,5 +1,7 @@
 # Liquid Glass Design System Specification
 
+> 历史设计稿。现行页面、布局指标、主题和验收方法见 [MeloX Desktop 原版复刻规格](melox-desktop.md)。下方 248 px 侧栏、58 px 底栏等旧指标不再用于验收。
+
 MeiloX-Linux adapts Apple Music (iPadOS / macOS / iOS 26–27) Liquid Glass principles to Linux & cross-platform desktops.
 
 ## Surface Tokens
