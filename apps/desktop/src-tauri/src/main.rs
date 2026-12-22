@@ -1,6 +1,7 @@
 //! Thin Tauri v2 desktop adapter bridging `meilox-core` to the Liquid Glass UI.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![allow(clippy::needless_pass_by_value)]
 
 use std::path::PathBuf;
 use std::sync::Mutex;
