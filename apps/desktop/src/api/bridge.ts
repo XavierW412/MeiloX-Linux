@@ -865,6 +865,16 @@ export async function toggleDesktopLyricsIpc(): Promise<boolean> {
   return invoke<boolean>('toggle_desktop_lyrics');
 }
 
+export async function setDesktopLyricsLockedIpc(locked: boolean): Promise<boolean> {
+  if (!isTauriRuntime()) return locked;
+  return invoke<boolean>('set_desktop_lyrics_locked', { locked });
+}
+
+export async function focusMainWindowIpc(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('focus_main_window');
+}
+
 export async function toggleMiniPlayerIpc(): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   return invoke<boolean>('toggle_mini_player');
@@ -1233,6 +1243,13 @@ export async function getAlternateVersionsIpc(
 export async function setPreferredQualityIpc(quality: string | null): Promise<string | null> {
   if (!isTauriRuntime()) return quality;
   return invoke<string | null>('set_preferred_quality', { quality });
+}
+
+export async function switchPlaybackQualityIpc(
+  quality: string | null,
+): Promise<PlaybackEngineStateDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<PlaybackEngineStateDto>('switch_playback_quality', { quality });
 }
 
 export async function listAudioOutputDevicesIpc(): Promise<AudioOutputDeviceInfoDto[]> {

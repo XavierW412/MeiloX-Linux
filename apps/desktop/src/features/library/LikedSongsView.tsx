@@ -21,6 +21,7 @@ export function LikedSongsView() {
     tracks: queueTracks,
     currentIndex,
     playTrackList,
+    seedLikedTracks,
   } = usePlayerStore();
 
   const neteaseSession = sessions.find((s) => s.providerId === 'netease');
@@ -65,8 +66,15 @@ export function LikedSongsView() {
           setHasMore(false);
           return;
         }
-        setRows(page.items.map(dtoToUiTrack));
+        const uiItems = page.items.map(dtoToUiTrack);
+        setRows(uiItems);
         setTrackIds(page.trackIds ?? []);
+        seedLikedTracks(
+          'netease',
+          (page.trackIds && page.trackIds.length > 0
+            ? page.trackIds
+            : page.items.map((item) => item.trackId)),
+        );
         setPlaylistId(page.playlist?.playlistId ?? null);
         setTotalCount(page.totalCount ?? null);
         setHasMore(page.hasMore);

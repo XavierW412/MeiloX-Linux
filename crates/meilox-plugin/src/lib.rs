@@ -4,6 +4,7 @@
 pub mod archive;
 pub mod codec;
 pub mod effects;
+pub mod lyrics_fetch;
 pub mod manifest;
 pub mod media;
 pub mod network;
@@ -44,7 +45,9 @@ pub use runtime::{
 };
 pub use vault::{PluginVault, VaultError};
 
+pub use lyrics_fetch::{RawNeteaseLyrics, fetch_netease_lyrics_raw};
 pub use media::{
-    InMemoryMediaResource, MediaCachePolicy, buffer_audio_resource, fetch_audio_resource_in_memory,
-    infer_audio_extension,
+    InMemoryMediaResource, MAX_MEDIA_BYTES, MediaCachePolicy, OpenedMediaStream,
+    buffer_audio_resource, fetch_audio_resource_in_memory, infer_audio_extension,
+    open_audio_resource_stream,
 };

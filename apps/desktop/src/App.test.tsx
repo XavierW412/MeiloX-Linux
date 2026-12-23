@@ -43,6 +43,11 @@ vi.mock('./api/bridge', async (importOriginal) => ({
   listAudioOutputDevicesIpc: vi.fn(async () => [{ name: 'PipeWire Built-in', isDefault: true }]),
   selectAudioOutputDeviceIpc: vi.fn(async () => {}),
   setPreferredQualityIpc: vi.fn(async (q) => q),
+  switchPlaybackQualityIpc: vi.fn(async () => null),
+  getTrackQualitiesIpc: vi.fn(async () => ['standard', 'exhigh', 'lossless']),
+  setDesktopLyricsLockedIpc: vi.fn(async (locked) => locked),
+  focusMainWindowIpc: vi.fn(async () => {}),
+  isTrackLikedIpc: vi.fn(async () => true),
   clearQueueIpc: vi.fn(),
   removeFromQueueIpc: vi.fn(),
   reorderQueueIpc: vi.fn(),
@@ -135,12 +140,26 @@ describe('MeiloX-Linux Desktop Shell (MeloXDesktop V10)', () => {
       playback: { ...playback, queue: [], currentIndex: null, status: 'stopped' },
     });
     render(<App />);
-    await screen.findByText('曲库还是空的，添加一个本地音乐目录即可开始播放。');
+    await screen.findByRole('button', { name: '登录网易云音乐' });
     expect(screen.queryByRole('button', { name: '播放' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '打开沉浸播放页' })).not.toBeInTheDocument();
   });
 
-  it('toggles 258px right lyrics/queue panel and opens immersive fullscreen player', async () => {
+  it('toggles 258px right lyrics/queue panel and opens immersive fullscreen player with unified dock & quality switcher', async () => {
+    const neteaseTrack: bridge.TrackDto = {
+      providerId: 'netease',
+      trackId: '186016',
+      title: '晴天',
+      artists: [{ name: '周杰伦' }],
+      album: { title: '叶惠美' },
+      durationMs: 269_000,
+      explicit: false,
+      qualityLabel: 'exhigh',
+    };
+    vi.mocked(bridge.fetchBootstrapState).mockResolvedValue({
+      ...boot,
+      playback: { ...playback, queue: [neteaseTrack], currentIndex: 0 },
+    });
     render(<App />);
     await waitFor(() => expect(screen.getByRole('button', { name: '切换歌词侧栏' })).toBeEnabled());
 
@@ -155,15 +174,27 @@ describe('MeiloX-Linux Desktop Shell (MeloXDesktop V10)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '打开沉浸播放页' }));
     expect(screen.getByRole('dialog', { name: '全屏播放器' })).toBeInTheDocument();
+    // Auto-synced liked state from isTrackLikedIpc
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '取消喜欢当前歌曲' })).toBeInTheDocument(),
+    );
+    // Only ONE desktop lyrics button inside fullscreen player (no duplicate)
+    expect(screen.getAllByRole('button', { name: '切换桌面悬浮歌词' })).toHaveLength(1);
+    // Interactive quality switcher
+    fireEvent.click(screen.getByRole('button', { name: '切换播放音质' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '无损 SQ' }));
+    expect(bridge.switchPlaybackQualityIpc).toHaveBeenCalledWith('lossless');
+
     fireEvent.click(screen.getByRole('button', { name: '切换翻译歌词' }));
     expect(screen.queryByText('翻译测试')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '调整歌词时间偏移' }));
     fireEvent.click(screen.getByRole('button', { name: '歌词延后 100ms' }));
-    expect(screen.getByText('+100ms')).toBeInTheDocument();
+    expect(screen.getAllByText('+100ms')).not.toHaveLength(0);
   });
 
   it('opens login modal when guest clicks bottom sidebar row and account modal when authenticated', async () => {
     render(<App />);
-    await screen.findByText('本地曲库');
+    await screen.findByRole('button', { name: '登录网易云音乐' });
     fireEvent.click(screen.getByRole('button', { name: '账户与登录' }));
     expect(screen.getByRole('dialog', { name: '登录网易云音乐' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
@@ -187,18 +218,17 @@ describe('MeiloX-Linux Desktop Shell (MeloXDesktop V10)', () => {
     fireEvent.click(screen.getByRole('button', { name: '完成' }));
     expect(screen.queryByRole('dialog', { name: '账户' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getAllByRole('button', { name: '本地音乐' })[0]);
-    expect(screen.getByText('本地音乐目录扫描')).toBeInTheDocument();
+    // Pure NetEase sidebar: no local music or plugin store clutter in nav
+    expect(screen.queryByRole('button', { name: '本地音乐' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
     expect(screen.getByText('10 段参量均衡器 (Rust Biquad DSP)')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox', { name: /深色模式/ }));
+    // Defaults to dark mode; clicking toggles off
     expect(document.documentElement).toHaveClass('dark');
+    fireEvent.click(screen.getByRole('checkbox', { name: /深色模式/ }));
+    expect(document.documentElement).not.toHaveClass('dark');
     fireEvent.click(screen.getByRole('checkbox', { name: /减弱透明度/ }));
     expect(document.documentElement).toHaveClass('reduce-transparency');
-
-    fireEvent.click(screen.getByRole('button', { name: '音源插件' }));
-    expect(screen.getByText('MeiloX 官方插件市场 (MeiloX-Source-Registry)')).toBeInTheDocument();
   });
 
   it('renders crisp QR code in LoginModal, supports refresh & SMS platform limit disclosure, and closes cleanly on auth', async () => {
@@ -225,7 +255,7 @@ describe('MeiloX-Linux Desktop Shell (MeloXDesktop V10)', () => {
     });
 
     render(<App />);
-    await screen.findByText('本地曲库');
+    await screen.findByRole('button', { name: '登录网易云音乐' });
     fireEvent.click(screen.getByRole('button', { name: '账户与登录' }));
 
     expect(await screen.findByRole('img', { name: '网易云音乐扫码登录二维码' })).toBeInTheDocument();
@@ -415,7 +445,7 @@ describe('MeiloX-Linux Desktop Shell (MeloXDesktop V10)', () => {
     });
 
     render(<App />);
-    await screen.findByText('本地曲库');
+    await screen.findByRole('button', { name: '收藏歌单' });
     fireEvent.click(screen.getByRole('button', { name: '收藏歌单' }));
     expect(await screen.findByText('我的自建歌单')).toBeInTheDocument();
     expect(await screen.findByText('我的收藏歌单')).toBeInTheDocument();
@@ -451,7 +481,7 @@ describe('MeiloX-Linux Desktop Shell (MeloXDesktop V10)', () => {
     });
 
     render(<App />);
-    await screen.findByText('本地曲库');
+    await screen.findByRole('button', { name: '搜索' });
 
     fireEvent.click(screen.getByRole('button', { name: '搜索' }));
     fireEvent.click(screen.getByRole('tab', { name: '专辑' }));
@@ -516,7 +546,7 @@ describe('MeiloX-Linux Desktop Shell (MeloXDesktop V10)', () => {
     }]);
 
     render(<App />);
-    await screen.findByText('本地曲库');
+    await screen.findByRole('button', { name: '账户：乐迷甲' });
 
     fireEvent.click(screen.getByRole('button', { name: '账户：乐迷甲' }));
     fireEvent.click(screen.getByRole('button', { name: '音乐云盘' }));

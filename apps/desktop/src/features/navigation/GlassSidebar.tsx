@@ -4,12 +4,10 @@ import {
   Compass,
   Disc3,
   Download,
-  FileAudio,
   Heart,
   Home,
   ListMusic,
   Mic2,
-  Plug,
   Podcast,
   Radio,
   Search,
@@ -31,14 +29,12 @@ const LIBRARY_ITEMS: Array<{ route: NavRoute; label: string; icon: typeof Heart 
   { route: 'albums', label: '专辑', icon: Disc3 },
   { route: 'artists', label: '歌手', icon: Mic2 },
   { route: 'podcasts', label: '订阅播客', icon: Podcast },
-  { route: 'local', label: '本地音乐', icon: FileAudio },
   { route: 'downloads', label: '下载', icon: Download },
   { route: 'cloud', label: '云盘', icon: Cloud },
   { route: 'recent', label: '最近播放', icon: Clock },
 ];
 
 const UTILITY_ITEMS: Array<{ route: NavRoute; label: string; icon: typeof Settings }> = [
-  { route: 'sources', label: '音源插件', icon: Plug },
   { route: 'settings', label: '设置', icon: Settings },
 ];
 

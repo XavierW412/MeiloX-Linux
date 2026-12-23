@@ -37,11 +37,24 @@ pub fn parse_auto(raw: &str, translation_lrc: Option<&str>, source_name: &str) -
     parse_lrc(raw, translation_lrc, source_name)
 }
 
-/// Parses standard LRC lyrics (including optional translation LRC alignment).
+/// Parses standard LRC lyrics (including optional translation & romanization LRC alignment).
 pub fn parse_lrc(lrc: &str, translation_lrc: Option<&str>, source_name: &str) -> LyricsDocument {
+    parse_lrc_with_romaji(lrc, translation_lrc, None, source_name)
+}
+
+/// Parses standard LRC lyrics with both translation and romanization alignment.
+pub fn parse_lrc_with_romaji(
+    lrc: &str,
+    translation_lrc: Option<&str>,
+    romanization_lrc: Option<&str>,
+    source_name: &str,
+) -> LyricsDocument {
     let mut lines = parse_lrc_raw(lrc);
     if let Some(trans_raw) = translation_lrc {
         merge_lrc_translations(&mut lines, trans_raw);
+    }
+    if let Some(romaji_raw) = romanization_lrc {
+        merge_lrc_romanizations(&mut lines, romaji_raw);
     }
 
     LyricsDocument {
@@ -54,6 +67,16 @@ pub fn parse_lrc(lrc: &str, translation_lrc: Option<&str>, source_name: &str) ->
 
 /// Parses NetEase YRC word-by-word lyrics (`[lineStart,lineDuration](wordStart,wordDur,0)text...`).
 pub fn parse_yrc(yrc: &str, translation_lrc: Option<&str>, source_name: &str) -> LyricsDocument {
+    parse_yrc_with_romaji(yrc, translation_lrc, None, source_name)
+}
+
+/// Parses NetEase YRC word-by-word lyrics with translation and romanization alignment.
+pub fn parse_yrc_with_romaji(
+    yrc: &str,
+    translation_lrc: Option<&str>,
+    romanization_lrc: Option<&str>,
+    source_name: &str,
+) -> LyricsDocument {
     let mut lines = Vec::new();
     for raw in yrc.lines() {
         let trimmed = raw.trim();
@@ -119,6 +142,9 @@ pub fn parse_yrc(yrc: &str, translation_lrc: Option<&str>, source_name: &str) ->
     if let Some(trans_raw) = translation_lrc {
         merge_lrc_translations(&mut lines, trans_raw);
     }
+    if let Some(romaji_raw) = romanization_lrc {
+        merge_lrc_romanizations(&mut lines, romaji_raw);
+    }
 
     LyricsDocument {
         source_name: source_name.to_owned(),
@@ -126,6 +152,28 @@ pub fn parse_yrc(yrc: &str, translation_lrc: Option<&str>, source_name: &str) ->
         offset_ms: 0,
         lines,
     }
+}
+
+/// Parses NetEase `/api/song/lyric/v1` components, preferring word-by-word YRC and falling back to LRC.
+pub fn parse_netease_lyrics(
+    yrc: Option<&str>,
+    lrc: Option<&str>,
+    translation_lrc: Option<&str>,
+    romanization_lrc: Option<&str>,
+) -> Option<LyricsDocument> {
+    if let Some(yrc_raw) = yrc.map(str::trim).filter(|s| !s.is_empty()) {
+        let doc = parse_yrc_with_romaji(yrc_raw, translation_lrc, romanization_lrc, "netease-yrc");
+        if !doc.lines.is_empty() {
+            return Some(doc);
+        }
+    }
+    if let Some(lrc_raw) = lrc.map(str::trim).filter(|s| !s.is_empty()) {
+        let doc = parse_lrc_with_romaji(lrc_raw, translation_lrc, romanization_lrc, "netease-lrc");
+        if !doc.lines.is_empty() {
+            return Some(doc);
+        }
+    }
+    None
 }
 
 /// Finds the currently active lyric line index for a given playback position.
@@ -159,6 +207,18 @@ pub(crate) fn merge_lrc_translations(lines: &mut [LyricLine], translation_lrc: &
             .find(|t| t.start_ms.abs_diff(line.start_ms) <= 300)
         {
             line.translation = Some(matched.text.clone());
+        }
+    }
+}
+
+pub(crate) fn merge_lrc_romanizations(lines: &mut [LyricLine], romanization_lrc: &str) {
+    let romaji_lines = parse_lrc_raw(romanization_lrc);
+    for line in lines {
+        if let Some(matched) = romaji_lines
+            .iter()
+            .find(|r| r.start_ms.abs_diff(line.start_ms) <= 300)
+        {
+            line.romanization = Some(matched.text.clone());
         }
     }
 }
@@ -253,5 +313,33 @@ mod tests {
         assert_eq!(doc.lines[0].syllables.len(), 3);
         assert!(is_in_interlude(&doc, 19_000));
         assert!(!is_in_interlude(&doc, 13_000));
+    }
+
+    #[test]
+    fn parses_netease_v1_payload_skipping_json_credits_with_romaji_and_fallback() {
+        let yrc = "{\"t\":0,\"c\":[{\"tx\":\"作词: 唐恬\"}]}\n\
+                   [12000,3200](12000,1600,0)爱你(13600,1600,0)孤身\n";
+        let trans = "[00:12.02]Love you walking alone\n";
+        let roma = "[00:12.01]ai ni gu shen\n";
+        let doc = parse_netease_lyrics(Some(yrc), None, Some(trans), Some(roma)).expect("doc");
+        assert!(doc.is_word_by_word);
+        assert_eq!(doc.lines.len(), 1);
+        assert_eq!(doc.lines[0].text, "爱你孤身");
+        assert_eq!(
+            doc.lines[0].translation.as_deref(),
+            Some("Love you walking alone")
+        );
+        assert_eq!(doc.lines[0].romanization.as_deref(), Some("ai ni gu shen"));
+
+        // Falls back cleanly to standard LRC when YRC is absent.
+        let fallback = parse_netease_lyrics(
+            Some(""),
+            Some("{\"t\":0,\"c\":[]}\n[00:10.00]故事的小黄花\n"),
+            None,
+            None,
+        )
+        .expect("lrc fallback");
+        assert!(!fallback.is_word_by_word);
+        assert_eq!(fallback.lines[0].text, "故事的小黄花");
     }
 }

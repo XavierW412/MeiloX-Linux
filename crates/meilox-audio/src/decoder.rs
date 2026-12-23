@@ -55,6 +55,14 @@ impl AudioDecoder {
         Self::open_media_source(Box::new(Cursor::new(bytes)), extension)
     }
 
+    /// Decodes a progressive pure-RAM `StreamingMediaSource` so playback starts before the whole file arrives.
+    pub fn open_stream(
+        source: crate::stream::StreamingMediaSource,
+        extension: Option<&str>,
+    ) -> Result<Self, DecodeError> {
+        Self::open_media_source(Box::new(source), extension)
+    }
+
     fn open_media_source(
         source: Box<dyn MediaSource>,
         extension: Option<&str>,

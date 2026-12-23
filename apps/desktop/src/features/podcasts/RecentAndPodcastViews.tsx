@@ -14,6 +14,7 @@ import {
   type RecentSongRecordDto,
   setPodcastSubscribedIpc,
 } from '../../api/bridge';
+import { LiquidSwitch } from '../../design-system/Controls';
 import {
   type DetailStackEntry,
   dtoToUiTrack,
@@ -83,9 +84,9 @@ export function RecentView() {
               : '区分本地播放历史与云端最近播放记录'}
           </span>
         </div>
-        <label className="flex items-center gap-2 text-[12.5px] text-[var(--mx-muted)]">
+        <label className="flex cursor-pointer items-center gap-2.5 text-[12.5px] text-[var(--mx-muted)]">
           <span>允许上报云端播放时长</span>
-          <input type="checkbox" checked={reportHistoryEnabled} onChange={toggleReportHistory} />
+          <LiquidSwitch checked={reportHistoryEnabled} onChange={toggleReportHistory} />
         </label>
       </section>
 

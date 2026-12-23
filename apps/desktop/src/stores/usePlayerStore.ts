@@ -8,6 +8,7 @@ import {
   fetchPlaybackState,
   getTrackLyricsIpc,
   insertNextInQueueIpc,
+  isTrackLikedIpc,
   type InstalledSourceSummaryDto,
   type LyricsDocumentDto,
   nextTrackIpc,
@@ -25,6 +26,7 @@ import {
   type SourceSessionStateDto,
   subscribePlaybackState,
   subscribeSessionState,
+  switchPlaybackQualityIpc,
   togglePlayPauseIpc,
   toggleShuffleIpc,
   type TrackDto,
@@ -88,6 +90,24 @@ export function paletteForKey(key: string): [string, string, string, string] {
   return PALETTES[Math.abs(hash) % PALETTES.length];
 }
 
+export function formatQualityLabel(raw?: string | null): string {
+  if (!raw) return '极高';
+  const key = raw.trim().toLowerCase();
+  const map: Record<string, string> = {
+    standard: '标准',
+    higher: '较高',
+    high: '较高',
+    exhigh: '极高',
+    lossless: '无损 SQ',
+    hires: 'Hi-Res',
+    jyeffect: '高清环绕',
+    sky: '沉浸环绕',
+    jymaster: '超清母带',
+    dolby: '杜比全景声',
+  };
+  return map[key] ?? raw.toUpperCase();
+}
+
 export function dtoToUiTrack(dto: TrackDto): UiTrack {
   return {
     id: `${dto.providerId}:${dto.trackId}`,
@@ -96,7 +116,7 @@ export function dtoToUiTrack(dto: TrackDto): UiTrack {
     artist: dto.artists.map((a) => a.name).join(', ') || 'Unknown Artist',
     album: dto.album?.title ?? 'Single',
     durationMs: dto.durationMs,
-    quality: dto.qualityLabel ?? 'AUDIO',
+    quality: formatQualityLabel(dto.qualityLabel),
     artworkUri: dto.artworkUri,
     localPath: dto.localPath,
     palette: paletteForKey(`${dto.title}:${dto.trackId}`),
@@ -183,9 +203,11 @@ interface PlayerStore {
   reorderQueue: (from: number, to: number) => void;
   clearQueue: () => void;
   setPreferredQuality: (quality: string | null) => void;
+  switchTrackQuality: (quality: string | null) => void;
   toggleReportHistory: () => void;
   toggleTrackLike: (track: UiTrack) => Promise<void>;
   setTrackLikedLocal: (key: string, liked: boolean) => void;
+  seedLikedTracks: (providerId: string, trackIds: string[]) => void;
   setInstalledSources: (sources: InstalledSourceSummaryDto[]) => void;
   applySessionUpdate: (session: SourceSessionStateDto) => void;
   setLyrics: (doc: LyricsDocumentDto) => void;
@@ -229,11 +251,11 @@ export const usePlayerStore = create<PlayerStore>((set, get) => {
     loginModalOpen: false,
     sidePanel: 'none',
     sidebarCollapsed: false,
-    darkMode: preference('dark', typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: dark)').matches),
+    darkMode: preference('dark', true),
     reduceTransparency: preference('reduce-transparency', false),
     fullscreenOpen: false,
     fullscreenPanel: 'lyrics',
-    activeSource: 'local',
+    activeSource: 'netease',
     searchQuery: '',
     platformSummary: 'Linux',
     localFolders: [],
@@ -295,11 +317,30 @@ export const usePlayerStore = create<PlayerStore>((set, get) => {
     applyCorePlayback: (state) => {
       const previous = get();
       const prevId = previous.tracks[previous.currentIndex]?.id;
-      // 保留相同队列的对象引用，避免进度事件重建列表和动态背景。
+      // 保留相同队列的基本引用，同时回写后端解析出的最新音质标签、封面与时长。
       const sameQueue = previous.tracks.length === state.queue.length &&
         previous.tracks.every((track, index) => track.raw?.providerId === state.queue[index].providerId &&
           track.raw?.trackId === state.queue[index].trackId);
-      const queue = sameQueue ? previous.tracks : state.queue.map(dtoToUiTrack);
+      const queue = sameQueue
+        ? previous.tracks.map((track, index) => {
+            const incoming = state.queue[index];
+            const nextQuality = formatQualityLabel(incoming.qualityLabel);
+            if (
+              track.quality === nextQuality &&
+              track.durationMs === incoming.durationMs &&
+              track.artworkUri === incoming.artworkUri
+            ) {
+              return track;
+            }
+            return {
+              ...track,
+              quality: nextQuality,
+              durationMs: incoming.durationMs,
+              artworkUri: incoming.artworkUri,
+              raw: incoming,
+            };
+          })
+        : state.queue.map(dtoToUiTrack);
       const idx = state.currentIndex ?? -1;
       const nextTrack = queue[idx];
       set({
@@ -316,20 +357,21 @@ export const usePlayerStore = create<PlayerStore>((set, get) => {
         ...(state.error && state.error !== previous.error ? { error: state.error } : {}),
       });
       if (nextTrack?.id !== prevId) {
-        if (nextTrack && nextTrack.providerId === 'local') {
-          set((s) => ({
-            localRecentTracks: [
-              nextTrack,
-              ...s.localRecentTracks.filter((item) => item.id !== nextTrack.id),
-            ].slice(0, 50),
-          }));
-        }
         const request = ++lyricsRequest;
         set({ lyrics: EMPTY_LYRICS });
         if (nextTrack?.raw) {
           void getTrackLyricsIpc(nextTrack.raw).then((doc) => {
             if (request === lyricsRequest && doc) set({ lyrics: doc });
           }).catch(() => { /* 歌词不可用时保留空状态 */ });
+          // 切歌时自动查询当前曲目在网易云的真实红心喜欢状态。
+          if (nextTrack.providerId !== 'local') {
+            const likedKey = nextTrack.id;
+            void isTrackLikedIpc(nextTrack.providerId, nextTrack.raw.trackId)
+              .then((liked) => {
+                set((s) => ({ likedTrackMap: { ...s.likedTrackMap, [likedKey]: liked } }));
+              })
+              .catch(() => {});
+          }
         }
       }
     },
@@ -394,6 +436,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => {
       set({ preferredQuality: quality });
       void setPreferredQualityIpc(quality).catch((err) => get().reportError(err));
     },
+    switchTrackQuality: (quality) => {
+      set({ preferredQuality: quality });
+      void runPlayback(() => switchPlaybackQualityIpc(quality));
+    },
     toggleReportHistory: () => {
       const next = !get().reportHistoryEnabled;
       savePreference('report-history', next);
@@ -402,6 +448,12 @@ export const usePlayerStore = create<PlayerStore>((set, get) => {
     setTrackLikedLocal: (key, liked) => set((s) => ({
       likedTrackMap: { ...s.likedTrackMap, [key]: liked },
     })),
+    seedLikedTracks: (providerId, trackIds) => set((s) => {
+      if (trackIds.length === 0) return s;
+      const next = { ...s.likedTrackMap };
+      for (const id of trackIds) next[`${providerId}:${id}`] = true;
+      return { likedTrackMap: next };
+    }),
     toggleTrackLike: async (track) => {
       if (!track.raw || track.providerId === 'local') return;
       const key = track.id;
@@ -417,11 +469,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => {
         get().reportError(err);
       }
     },
-    setInstalledSources: (installedSources) => set((s) => ({
+    setInstalledSources: (installedSources) => set({
       installedSources,
-      activeSource: installedSources.some((source) => source.enabled && source.providerId === s.activeSource)
-        ? s.activeSource : 'local',
-    })),
+      activeSource: 'netease',
+    }),
     applySessionUpdate: (session) => set((s) => {
       const existing = s.sessions.find((item) => item.packageId === session.packageId);
       if (existing && session.sessionEpoch < existing.sessionEpoch) {

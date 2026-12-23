@@ -427,6 +427,21 @@ async fn set_preferred_quality(
 }
 
 #[tauri::command]
+async fn switch_playback_quality(
+    quality: Option<String>,
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<PlaybackEngineState, String> {
+    let pending = with_facade(&state, move |guard| {
+        guard
+            .begin_switch_quality_async(quality)
+            .map_err(|e| e.to_string())
+    })
+    .await?;
+    finish_playback_transition(app, &state, pending).await
+}
+
+#[tauri::command]
 async fn list_audio_output_devices(
     state: State<'_, DesktopState>,
 ) -> Result<Vec<AudioOutputDeviceInfo>, String> {
@@ -450,12 +465,39 @@ async fn get_track_lyrics(
     track: Track,
     state: State<'_, DesktopState>,
 ) -> Result<Option<LyricsDocument>, String> {
-    with_facade(&state, move |guard| {
+    let track_for_prep = track.clone();
+    let (cached_or_local, plugin_inv) = with_facade(&state, move |guard| {
         guard
-            .resolve_lyrics_for_track(&track)
+            .prepare_lyrics_lookup(&track_for_prep)
             .map_err(|e| e.to_string())
     })
+    .await?;
+    if let Some(doc) = cached_or_local {
+        return Ok(Some(doc));
+    }
+
+    let track_for_fetch = track.clone();
+    let fetched = tauri::async_runtime::spawn_blocking(move || {
+        let res =
+            meilox_core::resolve_online_lyrics_lockfree(&track_for_fetch, plugin_inv.as_ref());
+        (res, plugin_inv)
+    })
     .await
+    .map_err(|e| e.to_string())?;
+
+    let (Some((doc, updated_storage)), plugin_inv) = fetched else {
+        return Ok(None);
+    };
+    let doc_to_save = doc.clone();
+    let _ = with_facade(&state, move |guard| {
+        if let Some(inv) = plugin_inv.as_ref() {
+            let _ = guard.commit_plugin_invocation_storage(inv, updated_storage.as_ref());
+        }
+        let _ = guard.save_cached_lyrics_if_non_empty(&track, &doc_to_save);
+        Ok(())
+    })
+    .await;
+    Ok(Some(doc))
 }
 
 #[tauri::command]
@@ -757,7 +799,7 @@ async fn choose_music_path(directory: bool) -> Result<Option<String>, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Toggles the transparent, frameless, always-on-top Desktop Floating Lyrics window.
+/// Toggles the frameless, shadowless, transparent, always-on-top Desktop Floating Lyrics window.
 #[tauri::command]
 fn toggle_desktop_lyrics(app: AppHandle) -> Result<bool, String> {
     if let Some(existing) = app.get_webview_window("desktop-lyrics") {
@@ -770,15 +812,33 @@ fn toggle_desktop_lyrics(app: AppHandle) -> Result<bool, String> {
         WebviewUrl::App("index.html#desktop-lyrics".into()),
     )
     .title("MeiloX Lyrics")
-    .inner_size(760.0, 132.0)
+    .inner_size(840.0, 128.0)
     .resizable(true)
     .decorations(false)
+    .shadow(false)
     .transparent(true)
     .always_on_top(true)
     .skip_taskbar(true)
     .build()
     .map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+#[tauri::command]
+fn set_desktop_lyrics_locked(locked: bool, app: AppHandle) -> bool {
+    if let Some(win) = app.get_webview_window("desktop-lyrics") {
+        let _ = win.set_ignore_cursor_events(locked);
+    }
+    locked
+}
+
+#[tauri::command]
+fn focus_main_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
 }
 
 /// Toggles the compact always-on-top Mini Player window (`P12`) without recreating the audio engine.
@@ -794,9 +854,10 @@ fn toggle_mini_player(app: AppHandle) -> Result<bool, String> {
         WebviewUrl::App("index.html#mini-player".into()),
     )
     .title("MeiloX Mini")
-    .inner_size(320.0, 124.0)
+    .inner_size(344.0, 148.0)
     .resizable(false)
     .decorations(false)
+    .shadow(false)
     .transparent(true)
     .always_on_top(true)
     .build()
@@ -1014,6 +1075,7 @@ fn main() {
             reorder_queue,
             clear_queue,
             set_preferred_quality,
+            switch_playback_quality,
             list_audio_output_devices,
             select_audio_output_device,
             get_track_lyrics,
@@ -1031,6 +1093,8 @@ fn main() {
             update_plugin_config,
             choose_music_path,
             toggle_desktop_lyrics,
+            set_desktop_lyrics_locked,
+            focus_main_window,
             toggle_mini_player
         ])
         .run(tauri::generate_context!())

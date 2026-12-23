@@ -16,12 +16,17 @@ use meilox_model::AudioOutputDeviceInfo;
 use crate::EqualizerState;
 use crate::decoder::AudioDecoder;
 use crate::dsp::EqualizerBank;
+use crate::stream::StreamingMediaSource;
 
 enum AudioInput {
     Local(PathBuf),
     Buffered(File),
     Memory {
         bytes: Vec<u8>,
+        extension: Option<String>,
+    },
+    Stream {
+        source: StreamingMediaSource,
         extension: Option<String>,
     },
 }
@@ -99,6 +104,16 @@ impl AudioEngine {
         start_ms: u64,
     ) -> Result<(), String> {
         self.load_input(AudioInput::Memory { bytes, extension }, start_ms)
+    }
+
+    /// Plays a progressive pure-RAM stream as soon as initial headers arrive (zero disk writes).
+    pub fn load_stream_and_play(
+        &self,
+        source: StreamingMediaSource,
+        extension: Option<String>,
+        start_ms: u64,
+    ) -> Result<(), String> {
+        self.load_input(AudioInput::Stream { source, extension }, start_ms)
     }
 
     fn load_input(&self, input: AudioInput, start_ms: u64) -> Result<(), String> {
@@ -341,6 +356,9 @@ fn handle_engine_command(
                     AudioInput::Buffered(file) => AudioDecoder::open_source(file, None),
                     AudioInput::Memory { bytes, extension } => {
                         AudioDecoder::open_memory(bytes, extension.as_deref())
+                    }
+                    AudioInput::Stream { source, extension } => {
+                        AudioDecoder::open_stream(source, extension.as_deref())
                     }
                 }
                 .and_then(|mut decoder| {

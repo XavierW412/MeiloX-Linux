@@ -6,6 +6,7 @@ import {
   listUserPlaylistsIpc,
   type PlaylistSummaryDto,
 } from '../../api/bridge';
+import { LiquidSwitch } from '../../design-system/Controls';
 import { dtoToUiTrack, usePlayerStore } from '../../stores/usePlayerStore';
 
 interface PlaylistGroupState {
@@ -376,9 +377,9 @@ export function PlaylistsView() {
             placeholder="简介（可选）"
             className="rounded-[9px] bg-[var(--mx-canvas)] px-3 py-2 text-[13px] outline-none"
           />
-          <label className="flex items-center gap-2 text-[12.5px] text-[var(--mx-muted)]">
-            <input type="checkbox" checked={newPrivate} onChange={(e) => setNewPrivate(e.target.checked)} />
-            设为隐私歌单
+          <label className="flex cursor-pointer items-center justify-between text-[13px] text-[var(--mx-muted)]">
+            <span>设为隐私歌单</span>
+            <LiquidSwitch checked={newPrivate} onChange={setNewPrivate} />
           </label>
           <div className="flex justify-end gap-2">
             <button

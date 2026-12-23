@@ -6,6 +6,9 @@ import { DesktopLyricsWindow } from './windows/DesktopLyricsWindow';
 import { MiniPlayerWindow } from './windows/MiniPlayerWindow';
 
 const hash = window.location.hash;
+if (hash === '#desktop-lyrics' || hash === '#mini-player') {
+  document.documentElement.classList.add('window-transparent');
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Calendar,
   Compass,
-  FolderOpen,
   Heart,
   Music2,
   Play,
@@ -40,11 +39,9 @@ function formatDuration(ms: number): string {
 export function HomeView() {
   const {
     sessions,
-    localTracks,
     tracks: queueTracks,
     currentIndex,
     openLoginModal,
-    setRoute,
     pushDetail,
     playTrackList,
     selectTrack,
@@ -161,34 +158,23 @@ export function HomeView() {
     }
   };
 
-  const currentTrack = queueTracks[currentIndex];
-
   return (
     <div className="flex flex-col gap-8">
       {!isNeteaseLoggedIn ? (
-        <section className="flex flex-wrap items-center justify-between gap-4 rounded-[14px] bg-[var(--mx-group-fill)] px-5 py-4">
+        <section className="melox-glass-card flex flex-wrap items-center justify-between gap-4 rounded-[16px] px-6 py-5">
           <div>
-            <div className="text-[15px] font-semibold">连接网易云音乐</div>
-            <div className="mt-0.5 text-[13px] text-[var(--mx-muted)]">
-              获取并校验官方音源后即可通过手机扫码登录，或继续浏览本地音乐。
+            <div className="text-[16px] font-semibold">登录网易云音乐</div>
+            <div className="mt-1 text-[13px] text-[var(--mx-muted)]">
+              扫码或通过官方网页登录后，即可同步每日推荐、我喜欢的音乐、歌单与无损音质权益。
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => openLoginModal('home')}
-              className="action-button"
-            >
-              登录网易云音乐
-            </button>
-            <button
-              type="button"
-              onClick={() => setRoute('local')}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--mx-pill-hover)] px-4 py-2 text-[13px] font-medium hover:bg-[var(--mx-pill-active)]"
-            >
-              <FolderOpen size={15} /> 本地音乐
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => openLoginModal('home')}
+            className="action-button"
+          >
+            登录网易云音乐
+          </button>
         </section>
       ) : (
         <>
@@ -343,44 +329,6 @@ export function HomeView() {
           ))}
         </>
       )}
-
-      <section>
-        <div className="mb-3.5 flex items-center justify-between">
-          <h2 className="text-[23px] font-bold">本地曲库</h2>
-          <button type="button" onClick={() => setRoute('local')} className="text-[13px] font-medium text-[var(--mx-accent)]">
-            查看全部
-          </button>
-        </div>
-        {localTracks.length === 0 ? (
-          <div className="rounded-[12px] bg-[var(--mx-group-fill)] p-6 text-[13.5px] text-[var(--mx-muted)]">
-            曲库还是空的，添加一个本地音乐目录即可开始播放。
-          </div>
-        ) : (
-          <div className="flex flex-col">
-            {localTracks.slice(0, 8).map((track, idx) => (
-              <button
-                key={track.id}
-                type="button"
-                onClick={() => playTrackList(localTracks, idx)}
-                className="flex w-full items-center gap-3 rounded-[8px] px-3 py-2 text-left transition hover:bg-[var(--mx-group-fill)]"
-              >
-                <span className={`tabular-nums w-6 text-center text-[12px] font-semibold ${currentTrack?.id === track.id ? 'text-[var(--mx-accent)]' : 'text-[var(--mx-muted)]'}`}>
-                  {idx + 1}
-                </span>
-                <div className="flex h-[42px] w-[42px] shrink-0 items-center justify-center overflow-hidden rounded-[6px] bg-[var(--mx-group-fill)]">
-                  {track.artworkUri ? <img src={track.artworkUri} alt="" className="h-full w-full object-cover" /> : <Music2 size={16} className="text-[var(--mx-muted)]" />}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className={`truncate text-[13.5px] ${currentTrack?.id === track.id ? 'font-semibold text-[var(--mx-accent)]' : ''}`}>{track.title}</div>
-                  <div className="truncate text-[11.5px] text-[var(--mx-muted)]">{track.artist}</div>
-                </div>
-                <span className="tabular-nums w-[42px] text-right text-[12px] text-[var(--mx-muted)]">{formatDuration(track.durationMs)}</span>
-                <Play size={14} className="shrink-0 text-[var(--mx-muted)] opacity-60" />
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
 
       {queueTracks.length > 0 && (
         <section>

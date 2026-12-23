@@ -8,6 +8,7 @@
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use reqwest::blocking::Client;
@@ -17,6 +18,25 @@ use crate::{NetworkPolicy, RuntimeError};
 
 pub const MAX_MEDIA_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_MEDIA_REDIRECTS: usize = 4;
+
+fn pooled_media_client() -> Result<&'static Client, RuntimeError> {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    if let Some(existing) = CLIENT.get() {
+        return Ok(existing);
+    }
+    let built = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(300))
+        .pool_max_idle_per_host(6)
+        .build()
+        .map_err(|e| RuntimeError::Transport(e.without_url().to_string()))?;
+    let _ = CLIENT.set(built);
+    CLIENT
+        .get()
+        .ok_or_else(|| RuntimeError::Transport("media client unavailable".into()))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaCachePolicy {
@@ -37,6 +57,15 @@ impl MediaCachePolicy {
 #[derive(Debug, Clone)]
 pub struct InMemoryMediaResource {
     pub bytes: Vec<u8>,
+    pub extension: Option<String>,
+    pub cache_policy: MediaCachePolicy,
+    pub quality: Option<String>,
+}
+
+/// Live validated HTTPS audio response ready for progressive in-memory streaming.
+pub struct OpenedMediaStream {
+    pub response: reqwest::blocking::Response,
+    pub content_length: Option<u64>,
     pub extension: Option<String>,
     pub cache_policy: MediaCachePolicy,
     pub quality: Option<String>,
@@ -113,13 +142,7 @@ fn send_media_request_with_redirects(
         initial_url.host_str().unwrap_or_default().to_owned(),
         initial_url.port_or_known_default(),
     );
-    let client = Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(45))
-        .build()
-        .map_err(|e| RuntimeError::Transport(e.without_url().to_string()))?;
+    let client = pooled_media_client()?;
 
     let mut current_url = initial_url;
     let mut hops = 0usize;
@@ -169,12 +192,12 @@ fn send_media_request_with_redirects(
     }
 }
 
-/// Downloads a plugin-resolved `AudioResource` strictly into RAM (zero disk writes).
-/// Returns `Err(RuntimeError::Transport(...))` with status hints when a signed URL expires (401/403/410).
-pub fn fetch_audio_resource_in_memory(
+/// Opens a validated HTTPS audio response immediately without downloading the whole body first.
+/// Allows callers to stream chunks progressively into RAM (`NO_STORE`, zero disk tempfiles).
+pub fn open_audio_resource_stream(
     grants: &[String],
     resource: &Value,
-) -> Result<InMemoryMediaResource, RuntimeError> {
+) -> Result<OpenedMediaStream, RuntimeError> {
     let policy = NetworkPolicy::from_grants(grants)?;
     let uri = resource
         .get("uri")
@@ -185,10 +208,8 @@ pub fn fetch_audio_resource_in_memory(
     let (response, final_url) =
         send_media_request_with_redirects(&policy, initial_url, &headers_list)?;
 
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_MEDIA_BYTES)
-    {
+    let content_length = response.content_length();
+    if content_length.is_some_and(|length| length > MAX_MEDIA_BYTES) {
         return Err(RuntimeError::InvalidResponse(
             "audio resource exceeds 128 MiB".into(),
         ));
@@ -205,12 +226,31 @@ pub fn fetch_audio_resource_in_memory(
         .or(content_type.as_deref());
     let extension = infer_audio_extension(mime_hint, final_url.as_str());
 
-    let capacity = response
-        .content_length()
+    Ok(OpenedMediaStream {
+        response,
+        content_length,
+        extension,
+        cache_policy: MediaCachePolicy::from_resource(resource),
+        quality: resource
+            .get("quality")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    })
+}
+
+/// Downloads a plugin-resolved `AudioResource` strictly into RAM (zero disk writes).
+/// Returns `Err(RuntimeError::Transport(...))` with status hints when a signed URL expires (401/403/410).
+pub fn fetch_audio_resource_in_memory(
+    grants: &[String],
+    resource: &Value,
+) -> Result<InMemoryMediaResource, RuntimeError> {
+    let opened = open_audio_resource_stream(grants, resource)?;
+    let capacity = opened
+        .content_length
         .and_then(|n| usize::try_from(n.min(MAX_MEDIA_BYTES)).ok())
         .unwrap_or(256 * 1024);
     let mut bytes = Vec::with_capacity(capacity);
-    let len = std::io::copy(&mut response.take(MAX_MEDIA_BYTES + 1), &mut bytes)
+    let len = std::io::copy(&mut opened.response.take(MAX_MEDIA_BYTES + 1), &mut bytes)
         .map_err(|e| RuntimeError::Transport(e.to_string()))?;
     if len == 0 || len > MAX_MEDIA_BYTES {
         return Err(RuntimeError::InvalidResponse(
@@ -220,12 +260,9 @@ pub fn fetch_audio_resource_in_memory(
 
     Ok(InMemoryMediaResource {
         bytes,
-        extension,
-        cache_policy: MediaCachePolicy::from_resource(resource),
-        quality: resource
-            .get("quality")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        extension: opened.extension,
+        cache_policy: opened.cache_policy,
+        quality: opened.quality,
     })
 }
 

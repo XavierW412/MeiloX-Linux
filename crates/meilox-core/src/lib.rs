@@ -27,10 +27,9 @@ use meilox_plugin::{
     ContinuationError, ContinuationStore, HostEffectOutcome, InspectedPackage, InvocationContext,
     InvocationStep, MAX_EFFECT_STEPS, PackageError, PluginErrorEnvelope, PluginManifest,
     PluginVault, RegistryError, RegistryIndex, RegistrySourceEntry, RuntimeError, VaultError,
-    build_continuation_parameters, download_registry_package, execute_operation,
-    execute_operation_step, fetch_registry_index, fetch_registry_index_strict,
-    inspect_meisource_bytes, install_package_atomically, load_installed_package,
-    verify_registry_package_bytes,
+    build_continuation_parameters, download_registry_package, execute_operation_step,
+    fetch_registry_index, fetch_registry_index_strict, inspect_meisource_bytes,
+    install_package_atomically, load_installed_package, verify_registry_package_bytes,
 };
 use meilox_storage::{ArtworkStore, StorageError, StorageRepository, default_data_dir};
 use serde_json::{Value, json};
@@ -1144,16 +1143,17 @@ impl AppFacade {
             .set_equalizer(self.playback.state().equalizer.clone());
     }
 
-    /// Resolves lyrics independently from cache, local sidecar files, or the owning plugin's `lyrics.get`.
-    pub fn resolve_lyrics_for_track(
+    /// Fast short-lock lookup for cached or local sidecar lyrics, plus optional plugin `lyrics.get` snapshot.
+    pub fn prepare_lyrics_lookup(
         &self,
         track: &Track,
-    ) -> Result<Option<LyricsDocument>, CoreError> {
+    ) -> Result<(Option<LyricsDocument>, Option<PreparedPluginInvocation>), CoreError> {
         if let Some(cached) = self
             .storage
             .load_cached_lyrics(&track.provider_id, &track.track_id)?
+            && !cached.lines.is_empty()
         {
-            return Ok(Some(cached));
+            return Ok((Some(cached), None));
         }
         if let Some(local_path) = &track.local_path
             && let Some(sidecar) = meilox_local::find_sidecar_lyrics(Path::new(local_path))
@@ -1162,34 +1162,55 @@ impl AppFacade {
                 SidecarLyrics::Lrc(raw) => meilox_lyrics::parse_auto(&raw, None, "local-sidecar"),
                 SidecarLyrics::Ttml(raw) => meilox_lyrics::parse_ttml(&raw, "local-ttml"),
             };
-            self.storage
-                .save_cached_lyrics(&track.provider_id, &track.track_id, &doc)?;
-            return Ok(Some(doc));
+            if !doc.lines.is_empty() {
+                self.storage
+                    .save_cached_lyrics(&track.provider_id, &track.track_id, &doc)?;
+            }
+            return Ok((Some(doc), None));
         }
-        if track.provider_id != "local"
+        let plugin_inv = if track.provider_id != "local"
             && let Ok(summary) = self.resolve_enabled_source(&track.provider_id)
             && summary.capabilities.iter().any(|c| c == "lyrics.get")
-            && let Ok(pkg) = load_installed_package(&self.plugins_dir(), &summary.package_id)
-            && let Ok(ctx) = self.load_invocation_context(
-                &summary.package_id,
-                pkg.manifest.is_read_only("lyrics.get"),
-            )
-            && let Ok(out) = execute_operation(
-                &pkg,
-                "lyrics.get",
-                &json!({ "trackId": track.track_id }),
-                &ctx,
-            )
-            && let Some(text) = out.result.get("text").and_then(Value::as_str)
         {
-            self.persist_updated_storage(&summary.package_id, out.updated_storage.as_ref())?;
-            let trans = out.result.get("translation").and_then(Value::as_str);
-            let doc = meilox_lyrics::parse_auto(text, trans, &summary.name);
+            self.prepare_plugin_invocation(&track.provider_id, "lyrics.get", None)
+                .ok()
+        } else {
+            None
+        };
+        Ok((None, plugin_inv))
+    }
+
+    pub fn save_cached_lyrics_if_non_empty(
+        &self,
+        track: &Track,
+        doc: &LyricsDocument,
+    ) -> Result<(), CoreError> {
+        if !doc.lines.is_empty() {
             self.storage
-                .save_cached_lyrics(&track.provider_id, &track.track_id, &doc)?;
+                .save_cached_lyrics(&track.provider_id, &track.track_id, doc)?;
+        }
+        Ok(())
+    }
+
+    /// Resolves lyrics from cache, local sidecar, plugin `lyrics.get`, or independent online providers.
+    pub fn resolve_lyrics_for_track(
+        &self,
+        track: &Track,
+    ) -> Result<Option<LyricsDocument>, CoreError> {
+        let (local_hit, plugin_inv) = self.prepare_lyrics_lookup(track)?;
+        if let Some(doc) = local_hit {
             return Ok(Some(doc));
         }
-        Ok(None)
+        let Some((doc, updated_storage)) =
+            resolve_online_lyrics_lockfree(track, plugin_inv.as_ref())
+        else {
+            return Ok(None);
+        };
+        if let Some(inv) = plugin_inv.as_ref() {
+            let _ = self.commit_plugin_invocation_storage(inv, updated_storage.as_ref());
+        }
+        self.save_cached_lyrics_if_non_empty(track, &doc)?;
+        Ok(Some(doc))
     }
 
     pub(crate) fn load_plugin_map_raw(
@@ -1331,6 +1352,42 @@ impl AppFacade {
         let _ = self.commit_resolved_playback(&load, resolved)?;
         Ok(())
     }
+}
+
+/// Fetches and parses online lyrics completely outside `AppFacade` mutex.
+/// Tries plugin `lyrics.get` when declared, and falls back to independent NetEase YRC/LRC retrieval.
+pub fn resolve_online_lyrics_lockfree(
+    track: &Track,
+    plugin_inv: Option<&PreparedPluginInvocation>,
+) -> Option<(LyricsDocument, Option<BTreeMap<String, String>>)> {
+    if let Some(inv) = plugin_inv
+        && let Ok(InvocationStep::Completed {
+            result,
+            updated_storage,
+            ..
+        }) = execute_prepared_invocation(inv, &json!({ "trackId": track.track_id }))
+        && let Some(text) = result.get("text").and_then(Value::as_str)
+    {
+        let trans = result.get("translation").and_then(Value::as_str);
+        let doc = meilox_lyrics::parse_auto(text, trans, &inv.package.manifest.name);
+        if !doc.lines.is_empty() {
+            return Some((doc, updated_storage));
+        }
+    }
+
+    if track.provider_id == CANONICAL_NETEASE_PROVIDER_ID
+        && let Ok(Some(raw)) = meilox_plugin::fetch_netease_lyrics_raw(&track.track_id)
+        && let Some(doc) = meilox_lyrics::parse_netease_lyrics(
+            raw.yrc.as_deref(),
+            raw.lrc.as_deref(),
+            raw.translation.as_deref(),
+            raw.romanization.as_deref(),
+        )
+    {
+        return Some((doc, None));
+    }
+
+    None
 }
 
 fn corrupt_package_outcome(

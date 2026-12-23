@@ -3,13 +3,16 @@
 //! `playback_request_id` / `queue_revision` race isolation (`P10`).
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use meilox_audio::{StreamingMediaSource, create_streaming_media_source};
 use meilox_model::{PlaybackStatus, SourceErrorCode, Track};
 use meilox_plugin::{
-    InMemoryMediaResource, InvocationStep, RuntimeError, fetch_audio_resource_in_memory,
-    resolve_package_asset_path,
+    InMemoryMediaResource, InvocationStep, MAX_MEDIA_BYTES, OpenedMediaStream, RuntimeError,
+    open_audio_resource_stream, resolve_package_asset_path,
 };
 use serde_json::{Value, json};
 
@@ -19,6 +22,9 @@ use crate::{
 };
 
 const MAX_PLAYBACK_RESOLVE_CURSORS: usize = 3;
+/// Pre-buffer ~96 KiB (~2–3 seconds of 320 kbps audio) before opening Symphonia so playback starts immediately.
+const INITIAL_STREAM_PREBUFFER_BYTES: usize = 96 * 1024;
+const STREAM_READ_CHUNK_BYTES: usize = 32 * 1024;
 
 #[derive(Debug, Clone)]
 pub enum PreparedPlaybackKind {
@@ -54,6 +60,12 @@ pub enum ResolvedPlaybackPayload {
         media: InMemoryMediaResource,
         updated_storage: Option<BTreeMap<String, String>>,
     },
+    Stream {
+        source: StreamingMediaSource,
+        extension: Option<String>,
+        quality_label: Option<String>,
+        updated_storage: Option<BTreeMap<String, String>>,
+    },
 }
 
 fn now_unix_ms() -> u64 {
@@ -73,8 +85,8 @@ pub fn choose_preferred_quality(
     {
         return pref.to_owned();
     }
-    // 按网易云及通用音源常见高到标准顺序优先选择已声明音质，不盲目硬编码不可用档位。
-    for candidate in ["lossless", "exhigh", "higher", "standard", "high"] {
+    // 自动模式默认优先极高音质（exhigh）以兼顾高清晰度与秒开起播；用户可在设置中显式选 lossless 无损。
+    for candidate in ["exhigh", "higher", "standard", "high", "lossless"] {
         if available.iter().any(|q| q.eq_ignore_ascii_case(candidate)) {
             return available
                 .iter()
@@ -211,9 +223,115 @@ fn is_expiring_http_status(err: &RuntimeError) -> bool {
     }
 }
 
-/// Resolves and downloads remote audio completely outside `AppFacade` mutex.
-/// Strictly streams remote bytes into memory (`NO_STORE` guaranteed zero temp files on disk)
-/// and performs at most one automatic re-resolve if a short-lived signed URL expires.
+fn spawn_progressive_ram_stream(
+    opened: OpenedMediaStream,
+    fallback_quality: &str,
+    updated_storage: Option<BTreeMap<String, String>>,
+) -> Result<ResolvedPlaybackPayload, CoreError> {
+    let OpenedMediaStream {
+        mut response,
+        content_length,
+        extension,
+        quality,
+        ..
+    } = opened;
+    let effective_quality = quality
+        .filter(|q| !q.trim().is_empty())
+        .or_else(|| (!fallback_quality.trim().is_empty()).then(|| fallback_quality.to_owned()));
+    let (writer, source) = create_streaming_media_source(content_length);
+
+    let _ = thread::Builder::new()
+        .name("meilox-stream-dl".to_owned())
+        .spawn(move || {
+            let mut chunk = vec![0u8; STREAM_READ_CHUNK_BYTES];
+            let mut total: u64 = 0;
+            loop {
+                if writer.is_cancelled() {
+                    return;
+                }
+                match response.read(&mut chunk) {
+                    Ok(0) => {
+                        writer.finish();
+                        return;
+                    }
+                    Ok(n) => {
+                        total = total.saturating_add(n as u64);
+                        if total > MAX_MEDIA_BYTES {
+                            writer.fail("音频流超出 128 MiB 上限".to_owned());
+                            return;
+                        }
+                        if !writer.push_chunk(&chunk[..n]) {
+                            return;
+                        }
+                    }
+                    Err(err) => {
+                        writer.fail(format!("音频流读取中断：{err}"));
+                        return;
+                    }
+                }
+            }
+        });
+
+    source
+        .wait_for_initial_bytes(INITIAL_STREAM_PREBUFFER_BYTES, Duration::from_secs(10))
+        .map_err(|e| CoreError::Playback(format!("音频拉取失败：{e}")))?;
+
+    Ok(ResolvedPlaybackPayload::Stream {
+        source,
+        extension,
+        quality_label: effective_quality,
+        updated_storage,
+    })
+}
+
+type QualityResourceResult = Result<(String, Value, Option<BTreeMap<String, String>>), CoreError>;
+
+fn resolve_quality_and_resource(
+    qualities_invocation: Option<&PreparedPluginInvocation>,
+    resolve_invocation: &PreparedPluginInvocation,
+    preferred_quality: Option<&str>,
+    provider_id: &str,
+    track_id: &str,
+) -> QualityResourceResult {
+    let fast_quality = preferred_quality
+        .map(str::to_owned)
+        .or_else(|| (provider_id == "netease").then(|| "exhigh".to_owned()));
+    let Some(q) = fast_quality else {
+        let available =
+            qualities_invocation.map_or_default(|inv| query_available_qualities(inv, track_id));
+        let chosen = choose_preferred_quality(&available, preferred_quality, provider_id);
+        let (res, st) = resolve_audio_resource_json(resolve_invocation, track_id, &chosen)?;
+        return Ok((chosen, res, st));
+    };
+
+    match resolve_audio_resource_json(resolve_invocation, track_id, &q) {
+        Ok((res, st))
+            if res
+                .get("uri")
+                .and_then(Value::as_str)
+                .is_some_and(|u| !u.trim().is_empty()) =>
+        {
+            Ok((q, res, st))
+        }
+        fast_err => {
+            let available =
+                qualities_invocation.map_or_default(|inv| query_available_qualities(inv, track_id));
+            let fallback_q = choose_preferred_quality(&available, preferred_quality, provider_id);
+            if fallback_q == q {
+                let (res, st) = fast_err?;
+                Ok((q, res, st))
+            } else {
+                let (res, st) =
+                    resolve_audio_resource_json(resolve_invocation, track_id, &fallback_q)?;
+                Ok((fallback_q, res, st))
+            }
+        }
+    }
+}
+
+/// Resolves and opens remote audio completely outside `AppFacade` mutex.
+/// Uses progressive pure-RAM streaming (`NO_STORE` guaranteed zero temp files on disk)
+/// so playback starts as soon as the initial ~96 KiB arrives instead of waiting for full download.
 pub fn resolve_playback_load_lockfree(
     load: &PreparedPlaybackLoad,
 ) -> Result<ResolvedPlaybackPayload, CoreError> {
@@ -229,19 +347,12 @@ pub fn resolve_playback_load_lockfree(
             network_grants,
             plugins_dir,
         } => {
-            let available = qualities_invocation
-                .as_deref()
-                .map_or_default(|inv| query_available_qualities(inv, &load.track.track_id));
-            let chosen_quality = choose_preferred_quality(
-                &available,
+            let (chosen_quality, mut resource, mut updated_storage) = resolve_quality_and_resource(
+                qualities_invocation.as_deref(),
+                resolve_invocation,
                 preferred_quality.as_deref(),
                 &load.track.provider_id,
-            );
-
-            let (mut resource, mut updated_storage) = resolve_audio_resource_json(
-                resolve_invocation,
                 &load.track.track_id,
-                &chosen_quality,
             )?;
 
             // 若返回的签名地址已过期，立即重解析一次再拉取。
@@ -283,11 +394,10 @@ pub fn resolve_playback_load_lockfree(
                 });
             }
 
-            match fetch_audio_resource_in_memory(network_grants, &resource) {
-                Ok(media) => Ok(ResolvedPlaybackPayload::Memory {
-                    media,
-                    updated_storage,
-                }),
+            match open_audio_resource_stream(network_grants, &resource) {
+                Ok(opened) => {
+                    spawn_progressive_ram_stream(opened, &chosen_quality, updated_storage)
+                }
                 Err(first_err) if is_expiring_http_status(&first_err) => {
                     // 短时效签名 URL 返回 401/403/410 时最多重解析一次。
                     let (fresh, fresh_storage) = resolve_audio_resource_json(
@@ -295,11 +405,12 @@ pub fn resolve_playback_load_lockfree(
                         &load.track.track_id,
                         &chosen_quality,
                     )?;
-                    let media = fetch_audio_resource_in_memory(network_grants, &fresh)?;
-                    Ok(ResolvedPlaybackPayload::Memory {
-                        media,
-                        updated_storage: fresh_storage.or(updated_storage),
-                    })
+                    let opened = open_audio_resource_stream(network_grants, &fresh)?;
+                    spawn_progressive_ram_stream(
+                        opened,
+                        &chosen_quality,
+                        fresh_storage.or(updated_storage),
+                    )
                 }
                 Err(err) => Err(CoreError::Playback(format!("音频拉取失败：{err}"))),
             }
@@ -322,6 +433,29 @@ impl AppFacade {
 
     pub fn set_preferred_quality(&mut self, quality: Option<String>) {
         self.preferred_quality = quality.filter(|q| !q.trim().is_empty());
+    }
+
+    /// Switches preferred quality and reloads the currently active remote track from its live position.
+    pub fn begin_switch_quality_async(
+        &mut self,
+        quality: Option<String>,
+    ) -> Result<Option<PreparedPlaybackLoad>, CoreError> {
+        self.set_preferred_quality(quality);
+        let live_pos = if self.audio_loaded {
+            self.audio.position_ms()
+        } else {
+            self.playback.state().position_ms
+        };
+        if let Some(track) = self.playback.current_track()
+            && track.provider_id != "local"
+        {
+            self.playback.seek(live_pos);
+            let prep = self.prepare_current_playback_load(live_pos);
+            self.storage
+                .save_queue_snapshot(&self.playback.to_snapshot())?;
+            return prep;
+        }
+        Ok(None)
     }
 
     pub fn list_audio_output_devices(&self) -> Vec<meilox_model::AudioOutputDeviceInfo> {
@@ -614,6 +748,28 @@ impl AppFacade {
                 }
                 self.audio
                     .load_memory_and_play(media.bytes, media.extension, load.start_ms)
+                    .map_err(CoreError::Playback)
+            }
+            Ok(ResolvedPlaybackPayload::Stream {
+                source,
+                extension,
+                quality_label,
+                updated_storage,
+            }) => {
+                if let PreparedPlaybackKind::Remote {
+                    resolve_invocation, ..
+                } = &load.kind
+                {
+                    let _ = self.commit_plugin_invocation_storage(
+                        resolve_invocation,
+                        updated_storage.as_ref(),
+                    );
+                }
+                if quality_label.is_some() {
+                    self.playback.set_current_quality_label(quality_label);
+                }
+                self.audio
+                    .load_stream_and_play(source, extension, load.start_ms)
                     .map_err(CoreError::Playback)
             }
             Err(err) => Err(err),

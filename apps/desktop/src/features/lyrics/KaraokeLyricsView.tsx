@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Languages, MonitorUp, Minus, Plus, Type } from 'lucide-react';
-import { type LyricLineDto, type LyricsDocumentDto, toggleDesktopLyricsIpc } from '../../api/bridge';
+import { type LyricLineDto, type LyricsDocumentDto } from '../../api/bridge';
 
 interface KaraokeLyricsViewProps {
   lyrics: LyricsDocumentDto;
   positionMs: number;
+  showTranslation: boolean;
+  showRomanization: boolean;
   onSeek: (ms: number) => void;
-  onAdjustOffset: (deltaMs: number) => void;
 }
 
 function SyllableSpan({
@@ -36,14 +36,13 @@ function SyllableSpan({
 
   return (
     <span
-      className="inline-block transition-transform duration-150"
+      className="inline-block whitespace-pre transition-transform duration-150"
       style={{
-        backgroundImage: `linear-gradient(90deg, rgba(255,255,255,1) ${pct}%, rgba(255,255,255,0.42) ${pct}%)`,
+        backgroundImage: `linear-gradient(90deg, rgba(255,255,255,1) ${pct}%, rgba(255,255,255,0.4) ${pct}%)`,
         WebkitBackgroundClip: 'text',
         backgroundClip: 'text',
         color: 'transparent',
         transform: lifting ? 'translateY(-1.5px)' : 'translateY(0)',
-        textShadow: lifting ? '0 0 18px rgba(255,255,255,0.35)' : 'none',
       }}
     >
       {text}
@@ -53,10 +52,7 @@ function SyllableSpan({
 
 function InterludeDots({ progress }: { progress: number }) {
   return (
-    <div
-      aria-label="间奏"
-      className="my-2 flex items-center gap-2.5 pl-1"
-    >
+    <div aria-label="间奏" className="my-3 flex items-center gap-2.5 pl-1">
       {[0, 1, 2].map((dot) => {
         const threshold = (dot + 1) / 3;
         const lit = progress >= threshold - 0.25;
@@ -65,8 +61,8 @@ function InterludeDots({ progress }: { progress: number }) {
             key={dot}
             className="h-3 w-3 rounded-full bg-white transition-all duration-500"
             style={{
-              opacity: lit ? 0.95 : 0.32,
-              transform: lit ? 'scale(1.12)' : 'scale(0.88)',
+              opacity: lit ? 0.95 : 0.28,
+              transform: lit ? 'scale(1.12)' : 'scale(0.86)',
             }}
           />
         );
@@ -78,158 +74,150 @@ function InterludeDots({ progress }: { progress: number }) {
 export function KaraokeLyricsView({
   lyrics,
   positionMs,
+  showTranslation,
+  showRomanization,
   onSeek,
-  onAdjustOffset,
 }: KaraokeLyricsViewProps) {
-  const [showTranslation, setShowTranslation] = useState(true);
-  const [showRomanization, setShowRomanization] = useState(true);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef<HTMLButtonElement | null>(null);
+  const [manualScroll, setManualScroll] = useState(false);
+  const manualTimerRef = useRef<number | null>(null);
 
   const adjustedPos = positionMs + lyrics.offsetMs;
-  const activeIdx = lyrics.lines.reduce(
-    (acc, line, idx) => (adjustedPos >= line.startMs ? idx : acc),
-    0,
-  );
+  // 开唱前保持 -1，避免错误把第一句提前强高亮或滚出可视区。
+  const activeIdx =
+    lyrics.lines.length === 0 || adjustedPos < lyrics.lines[0].startMs
+      ? -1
+      : lyrics.lines.reduce((acc, line, idx) => (adjustedPos >= line.startMs ? idx : acc), 0);
 
   useEffect(() => {
+    if (manualScroll) return;
+    if (activeIdx < 0) {
+      containerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (activeRef.current && typeof activeRef.current.scrollIntoView === 'function') {
       activeRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-  }, [activeIdx]);
+  }, [activeIdx, manualScroll, lyrics.sourceName, lyrics.lines.length]);
 
-  const currentLine: LyricLineDto | undefined = lyrics.lines[activeIdx];
+  useEffect(() => {
+    return () => {
+      if (manualTimerRef.current !== null) window.clearTimeout(manualTimerRef.current);
+    };
+  }, []);
+
+  const handleUserScroll = () => {
+    setManualScroll(true);
+    if (manualTimerRef.current !== null) window.clearTimeout(manualTimerRef.current);
+    manualTimerRef.current = window.setTimeout(() => {
+      setManualScroll(false);
+    }, 4500);
+  };
+
+  const currentLine: LyricLineDto | undefined = activeIdx >= 0 ? lyrics.lines[activeIdx] : undefined;
   const nextLine: LyricLineDto | undefined = lyrics.lines[activeIdx + 1];
-  const interludeGap =
-    currentLine && nextLine ? nextLine.startMs - currentLine.endMs : 0;
+  const interludeGap = currentLine && nextLine ? nextLine.startMs - currentLine.endMs : 0;
   const inInterlude =
     Boolean(currentLine && nextLine) &&
     interludeGap >= 4_000 &&
     adjustedPos > currentLine!.endMs &&
     adjustedPos < nextLine!.startMs;
-  const interludeProgress = inInterlude
-    ? (adjustedPos - currentLine!.endMs) / interludeGap
+  const interludeProgress = inInterlude ? (adjustedPos - currentLine!.endMs) / interludeGap : 0;
+
+  const inIntro =
+    activeIdx < 0 && lyrics.lines.length > 0 && lyrics.lines[0].startMs >= 2_500;
+  const introProgress = inIntro
+    ? Math.max(0, Math.min(1, adjustedPos / Math.max(1, lyrics.lines[0].startMs)))
     : 0;
 
   return (
-    <div className="lyrics-panel flex h-full min-h-0 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto py-8 pr-2">
-        {lyrics.lines.length === 0 && <div className="flex flex-1 items-center justify-center text-white/70 text-sm">暂无歌词</div>}
-        {lyrics.lines.map((line, idx) => {
-          const distance = Math.abs(idx - activeIdx);
-          const active = idx === activeIdx;
-          const blurPx = active ? 0 : Math.min(3.5, distance * 1.15);
-          const alignClass =
-            line.voice === 'duetSecondary'
-              ? 'items-end text-right'
-              : line.voice === 'background'
-                ? 'items-start pl-4 text-left'
-                : 'items-start text-left';
+    <div className="lyrics-panel relative flex h-full min-h-0 flex-col">
+      <div
+        ref={containerRef}
+        onWheel={handleUserScroll}
+        className="lyrics-fade-mask no-scrollbar flex min-h-0 flex-1 flex-col gap-9 overflow-y-auto px-7 pt-[34vh] pb-[42vh]"
+      >
+        {lyrics.lines.length === 0 ? (
+          <div className="flex flex-1 items-center justify-start text-[18px] font-medium text-white/55">
+            暂无歌词
+          </div>
+        ) : (
+          <>
+            {inIntro && <InterludeDots progress={introProgress} />}
+            {lyrics.lines.map((line, idx) => {
+              const focusIdx = activeIdx < 0 ? 0 : activeIdx;
+              const distance = Math.abs(idx - focusIdx);
+              const active = idx === activeIdx;
+              const blurPx = active || manualScroll ? 0 : Math.min(3.0, distance * 0.95);
+              const alignClass =
+                line.voice === 'duetSecondary'
+                  ? 'items-end text-right origin-right'
+                  : line.voice === 'background'
+                    ? 'items-start pl-4 text-left origin-left'
+                    : 'items-start text-left origin-left';
 
-          return (
-            <div key={`${line.startMs}-${idx}`} className="flex flex-col">
-              <button
-                ref={active ? activeRef : null}
-                type="button"
-                onClick={() => onSeek(line.startMs)}
-                className={`spring-smooth flex flex-col ${alignClass}`}
-                style={{
-                  opacity: active ? 1 : Math.max(0.28, 0.72 - distance * 0.16),
-                  filter: `blur(${blurPx}px)`,
-                  transform: active ? 'scale(1.02)' : 'scale(0.98)',
-                }}
-              >
-                <div
-                  className={
-                    line.voice === 'background'
-                      ? 'text-[19px] font-semibold text-white/80'
-                      : 'text-[28px] font-bold leading-snug tracking-tight'
-                  }
-                >
-                  {line.syllables.length > 0 ? (
-                    line.syllables.map((syl, sIdx) => (
-                      <SyllableSpan
-                        key={`${syl.startMs}-${sIdx}`}
-                        text={syl.text}
-                        startMs={syl.startMs}
-                        durationMs={syl.durationMs}
-                        positionMs={adjustedPos}
-                        isActiveLine={active}
-                      />
-                    ))
-                  ) : (
-                    line.text
-                  )}
+              return (
+                <div key={`${line.startMs}-${idx}`} className="flex flex-col">
+                  <button
+                    ref={active ? activeRef : null}
+                    type="button"
+                    onClick={() => {
+                      setManualScroll(false);
+                      onSeek(line.startMs);
+                    }}
+                    className={`spring-smooth flex w-full flex-col rounded-xl py-1 transition hover:opacity-100 ${alignClass}`}
+                    style={{
+                      opacity: active
+                        ? 1
+                        : manualScroll
+                          ? 0.8
+                          : Math.max(0.24, 0.68 - distance * 0.14),
+                      filter: blurPx > 0 ? `blur(${blurPx}px)` : undefined,
+                      transform: active ? 'scale(1.03)' : 'scale(1)',
+                    }}
+                  >
+                    <div
+                      className={
+                        line.voice === 'background'
+                          ? 'text-[19px] font-semibold leading-[1.35] text-white/80'
+                          : 'text-[28px] font-bold leading-[1.32] tracking-[-0.015em] text-white sm:text-[31px]'
+                      }
+                    >
+                      {line.syllables.length > 0 ? (
+                        line.syllables.map((syl, sIdx) => (
+                          <SyllableSpan
+                            key={`${syl.startMs}-${sIdx}`}
+                            text={syl.text}
+                            startMs={syl.startMs}
+                            durationMs={syl.durationMs}
+                            positionMs={adjustedPos}
+                            isActiveLine={active}
+                          />
+                        ))
+                      ) : (
+                        line.text
+                      )}
+                    </div>
+
+                    {showTranslation && line.translation && (
+                      <div className="mt-1.5 text-[16px] font-medium leading-[1.45] text-white/75">
+                        {line.translation}
+                      </div>
+                    )}
+                    {showRomanization && line.romanization && (
+                      <div className="mt-1 text-[13px] font-normal leading-[1.4] text-white/48">
+                        {line.romanization}
+                      </div>
+                    )}
+                  </button>
+
+                  {active && inInterlude && <InterludeDots progress={interludeProgress} />}
                 </div>
-
-                {showTranslation && line.translation && (
-                  <div className="mt-1 text-[16px] font-medium text-white/80">
-                    {line.translation}
-                  </div>
-                )}
-                {showRomanization && line.romanization && (
-                  <div className="mt-0.5 text-[13px] text-white/55">{line.romanization}</div>
-                )}
-              </button>
-
-              {active && inInterlude && <InterludeDots progress={interludeProgress} />}
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-2 pt-2 text-[12px]">
-        <button
-          type="button"
-          onClick={() => setShowTranslation((v) => !v)}
-          aria-label="切换翻译歌词"
-          className={`flex items-center gap-1 rounded-full px-3 py-1.5 backdrop-blur-md transition ${
-            showTranslation ? 'bg-white/25 text-white' : 'bg-white/10 text-white/60'
-          }`}
-        >
-          <Languages size={14} />
-          译
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowRomanization((v) => !v)}
-          aria-label="切换音译罗马音"
-          className={`flex items-center gap-1 rounded-full px-3 py-1.5 backdrop-blur-md transition ${
-            showRomanization ? 'bg-white/25 text-white' : 'bg-white/10 text-white/60'
-          }`}
-        >
-          <Type size={14} />
-          音
-        </button>
-        <div className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 backdrop-blur-md">
-          <button
-            type="button"
-            aria-label="歌词提前 100ms"
-            onClick={() => onAdjustOffset(-100)}
-            className="rounded-full p-0.5 hover:bg-white/20"
-          >
-            <Minus size={13} />
-          </button>
-          <span className="min-w-[52px] text-center text-[11px] tabular-nums">
-            {lyrics.offsetMs >= 0 ? `+${lyrics.offsetMs}` : lyrics.offsetMs}ms
-          </span>
-          <button
-            type="button"
-            aria-label="歌词延后 100ms"
-            onClick={() => onAdjustOffset(100)}
-            className="rounded-full p-0.5 hover:bg-white/20"
-          >
-            <Plus size={13} />
-          </button>
-        </div>
-        <button
-          type="button"
-          onClick={() => void toggleDesktopLyricsIpc()}
-          aria-label="开关桌面悬浮歌词"
-          className="flex items-center gap-1 rounded-full bg-white/15 px-3 py-1.5 backdrop-blur-md transition hover:bg-white/25"
-        >
-          <MonitorUp size={14} />
-          桌面词
-        </button>
+              );
+            })}
+          </>
+        )}
       </div>
     </div>
   );

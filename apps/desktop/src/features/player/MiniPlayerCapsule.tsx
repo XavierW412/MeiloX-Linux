@@ -13,6 +13,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { LiquidSlider } from '../../design-system/Controls';
 import { usePlayerStore } from '../../stores/usePlayerStore';
 
 function formatTime(ms: number): string {
@@ -47,13 +48,15 @@ export function MiniPlayerCapsule() {
   } = usePlayerStore();
 
   const [volumeOpen, setVolumeOpen] = useState(false);
+  const [scrubMs, setScrubMs] = useState<number | null>(null);
 
   const track = tracks[currentIndex];
   // 原版规格：无当前歌曲时不显示底栏且不留空。
   if (!track) return null;
 
   const duration = Math.max(1, track.durationMs);
-  const progressRatio = Math.min(1, Math.max(0, positionMs / duration));
+  const displayPosMs = scrubMs ?? positionMs;
+  const progressRatio = Math.min(1, Math.max(0, displayPosMs / duration));
 
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-[10px] z-30 flex flex-col items-center gap-1.5 px-6">
@@ -160,7 +163,7 @@ export function MiniPlayerCapsule() {
               <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--mx-muted)]">
                 <span className="truncate">{track.artist}</span>
                 <span className="tabular-nums shrink-0 text-[10.5px]">
-                  {formatTime(positionMs)} / {formatTime(track.durationMs)}
+                  {formatTime(displayPosMs)} / {formatTime(track.durationMs)}
                 </span>
               </div>
             </div>
@@ -169,8 +172,12 @@ export function MiniPlayerCapsule() {
           <div className="relative mt-0.5 flex items-center px-1.5">
             <div className="melox-progress-track relative w-full overflow-hidden rounded-full bg-[var(--mx-pill-active)]">
               <div
-                className="h-full rounded-full bg-[var(--mx-text)]/75"
-                style={{ width: `${progressRatio * 100}%` }}
+                className={`h-full rounded-full transition-[width] duration-100 ${
+                  isLoading
+                    ? 'animate-pulse bg-[var(--mx-accent)]'
+                    : 'bg-[var(--mx-text)]/80'
+                }`}
+                style={{ width: `${isLoading && progressRatio === 0 ? 35 : progressRatio * 100}%` }}
               />
             </div>
             <input
@@ -179,8 +186,27 @@ export function MiniPlayerCapsule() {
               disabled={!track.durationMs}
               min={0}
               max={duration}
-              value={Math.min(positionMs, duration)}
-              onChange={(event) => seek(Number(event.target.value))}
+              value={Math.min(displayPosMs, duration)}
+              onPointerDown={() => setScrubMs(positionMs)}
+              onChange={(event) => {
+                const next = Number(event.target.value);
+                if (scrubMs !== null) setScrubMs(next);
+                else seek(next);
+              }}
+              onPointerUp={(event) => {
+                if (scrubMs !== null) {
+                  const finalMs = Number((event.currentTarget as HTMLInputElement).value);
+                  setScrubMs(null);
+                  seek(finalMs);
+                }
+              }}
+              onBlur={() => {
+                if (scrubMs !== null) {
+                  const finalMs = scrubMs;
+                  setScrubMs(null);
+                  seek(finalMs);
+                }
+              }}
               className="absolute inset-x-1.5 h-4 cursor-pointer opacity-0"
             />
           </div>
@@ -222,7 +248,7 @@ export function MiniPlayerCapsule() {
               </button>
             </>
           ) : (
-            <div className="flex h-9 items-center gap-2 rounded-full bg-[var(--mx-group-fill)] px-2.5">
+            <div className="glass-surface flex h-9 items-center gap-2 rounded-full px-3">
               <button
                 type="button"
                 onClick={() => setVolumeOpen(false)}
@@ -231,15 +257,14 @@ export function MiniPlayerCapsule() {
               >
                 <Volume2 size={15} />
               </button>
-              <input
-                aria-label="播放器音量"
-                type="range"
+              <LiquidSlider
+                ariaLabel="播放器音量"
                 min={0}
                 max={1}
                 step={0.01}
                 value={volume}
-                onChange={(e) => setVolume(Number(e.target.value))}
-                className="w-20 accent-[var(--mx-accent)]"
+                onChange={setVolume}
+                className="w-20"
               />
             </div>
           )}

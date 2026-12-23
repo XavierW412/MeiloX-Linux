@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -28,13 +28,21 @@ export function PlayerSidePanel() {
   const [manualScroll, setManualScroll] = useState(false);
   const lyricsContainerRef = useRef<HTMLDivElement | null>(null);
 
-  if (sidePanel === 'none') return null;
-
-  const activeLineIndex = lyrics.lines.findIndex(
-    (line, index) =>
-      positionMs >= line.startMs &&
-      positionMs < (lyrics.lines[index + 1]?.startMs ?? line.endMs + 2000),
+  const adjustedPos = positionMs + lyrics.offsetMs;
+  const activeLineIndex = lyrics.lines.reduce(
+    (acc, line, idx) => (adjustedPos >= line.startMs ? idx : acc),
+    -1,
   );
+
+  useEffect(() => {
+    if (sidePanel !== 'lyrics' || manualScroll || activeLineIndex < 0) return;
+    const activeEl = lyricsContainerRef.current?.querySelector<HTMLElement>('[data-active-lyric="true"]');
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [sidePanel, manualScroll, activeLineIndex]);
+
+  if (sidePanel === 'none') return null;
 
   const resumeLyricsFollow = () => {
     setManualScroll(false);
@@ -87,18 +95,19 @@ export function PlayerSidePanel() {
           <div
             ref={lyricsContainerRef}
             onWheel={() => setManualScroll(true)}
-            className="h-full overflow-y-auto px-5 py-6"
+            className="lyrics-fade-mask no-scrollbar h-full overflow-y-auto px-5 pt-[26vh] pb-[34vh]"
           >
             {lyrics.lines.length === 0 ? (
               <div className="flex h-full items-center justify-center text-center text-[13px] text-[var(--mx-muted)]">
                 暂无歌词
               </div>
             ) : (
-              <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-5">
                 {lyrics.lines.map((line, index) => {
                   const distance = activeLineIndex < 0 ? 1 : Math.abs(index - activeLineIndex);
                   const isCurrent = index === activeLineIndex;
-                  const opacity = isCurrent ? 1 : Math.max(0.28, 0.72 - distance * 0.16);
+                  const opacity = isCurrent ? 1 : Math.max(0.28, 0.76 - distance * 0.16);
+                  const blurPx = isCurrent ? 0 : Math.min(2.2, distance * 0.7);
                   return (
                     <button
                       key={`${line.startMs}-${index}`}
@@ -108,17 +117,22 @@ export function PlayerSidePanel() {
                         setManualScroll(false);
                         seek(line.startMs);
                       }}
-                      style={{ opacity }}
-                      className={`text-left transition ${
+                      style={{ opacity, filter: blurPx > 0 ? `blur(${blurPx}px)` : undefined }}
+                      className={`spring-smooth text-left ${
                         isCurrent
-                          ? 'text-[17px] font-bold text-[var(--mx-text)]'
-                          : 'text-[14px] font-medium text-[var(--mx-muted)] hover:opacity-90'
+                          ? 'scale-[1.02] text-[17.5px] font-bold text-[var(--mx-text)]'
+                          : 'text-[14px] font-medium text-[var(--mx-muted)] hover:opacity-95'
                       }`}
                     >
                       <div className="leading-snug">{line.text}</div>
                       {line.translation && (
-                        <div className="mt-0.5 text-[12px] font-normal opacity-80">
+                        <div className="mt-1 text-[12px] font-normal opacity-80">
                           {line.translation}
+                        </div>
+                      )}
+                      {line.romanization && (
+                        <div className="mt-0.5 text-[11px] font-normal opacity-60">
+                          {line.romanization}
                         </div>
                       )}
                     </button>

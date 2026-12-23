@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { ChevronLeft, Download, Moon, Plug, Sun } from 'lucide-react';
+import { ChevronLeft, Download, Moon, Sun } from 'lucide-react';
+import { type CoverPalette, useCoverPalette } from './design-system/coverPalette';
 import { AccountModal } from './features/account/AccountModal';
 import { LoginModal } from './features/account/LoginModal';
 import {
@@ -57,6 +58,8 @@ const ROUTE_TITLES: Record<string, string> = {
   settings: '设置',
 };
 
+const IDLE_PALETTE: CoverPalette = ['#e5252a', '#4f46e5', '#0ea5e9', '#9333ea'];
+
 export function App() {
   const {
     route,
@@ -64,16 +67,13 @@ export function App() {
     popDetail,
     darkMode,
     reduceTransparency,
-    activeSource,
     booting,
     error,
     setRoute,
-    installedSources,
     tracks,
     currentIndex,
     hydrateFromCore,
     toggleDarkMode,
-    setActiveSource,
     togglePlayPause,
     nextTrack,
     prevTrack,
@@ -82,6 +82,10 @@ export function App() {
   const currentTrack = tracks[currentIndex];
   const hasBottomBar = Boolean(currentTrack);
   const currentDetail = detailStack[detailStack.length - 1] ?? null;
+  const ambientPalette = useCoverPalette(
+    currentTrack?.artworkUri,
+    currentTrack?.palette ?? IDLE_PALETTE,
+  );
 
   useEffect(() => {
     let disposed = false;
@@ -130,16 +134,34 @@ export function App() {
 
   return (
     <div className="relative flex h-full w-full overflow-hidden bg-[var(--mx-canvas)] text-[var(--mx-text)]">
+      {/* 真实专辑封面氛围环境光层：为半透明侧栏、悬浮底栏与右侧面板提供真实折射层次 */}
+      {!reduceTransparency && (
+        <div className="liquid-ambient-stage" aria-hidden="true">
+          <div
+            className="liquid-ambient-orb -top-24 -left-20 h-[420px] w-[420px]"
+            style={{ background: ambientPalette[0] }}
+          />
+          <div
+            className="liquid-ambient-orb top-1/4 right-[-80px] h-[380px] w-[380px]"
+            style={{ background: ambientPalette[1] }}
+          />
+          <div
+            className="liquid-ambient-orb -bottom-32 left-1/3 h-[360px] w-[520px]"
+            style={{ background: ambientPalette[2] }}
+          />
+        </div>
+      )}
+
       <GlassSidebar />
 
       {/* 中央主内容列：底栏严格居中于本列，不跨入右侧 258px 面板 */}
-      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden">
         <main
           className={`app-main-scroll flex min-w-0 flex-1 flex-col overflow-y-auto ${
             hasBottomBar ? (error ? 'has-bottom-bar-error' : 'has-bottom-bar') : ''
           }`}
         >
-          {/* 顶部工具区：详情栈返回钮与音源/外观控制 */}
+          {/* 顶部工具区：详情栈返回钮与精简外观/音源控制 */}
           <div className="mb-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               {currentDetail && (
@@ -147,36 +169,18 @@ export function App() {
                   type="button"
                   onClick={popDetail}
                   aria-label="返回上一页"
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--mx-group-fill)] text-[var(--mx-text)] hover:bg-[var(--mx-pill-active)]"
+                  className="glass-surface flex h-8 w-8 items-center justify-center rounded-full text-[var(--mx-text)] transition hover:scale-105"
                 >
                   <ChevronLeft size={18} />
                 </button>
               )}
             </div>
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1.5 rounded-full bg-[var(--mx-group-fill)] px-3 py-1 text-[12.5px]">
-                <Plug size={13} className="text-[var(--mx-accent)]" />
-                <select
-                  aria-label="当前浏览音源"
-                  value={activeSource}
-                  onChange={(e) => setActiveSource(e.target.value)}
-                  className="bg-transparent font-medium outline-none"
-                >
-                  <option value="local">本地曲库</option>
-                  {installedSources
-                    .filter((s) => s.enabled)
-                    .map((s) => (
-                      <option key={s.packageId} value={s.providerId}>
-                        {s.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
               <button
                 type="button"
                 onClick={toggleDarkMode}
                 aria-label="切换深浅色主题"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--mx-group-fill)] hover:bg-[var(--mx-pill-active)]"
+                className="glass-surface flex h-8 w-8 items-center justify-center rounded-full transition hover:scale-105"
               >
                 {darkMode ? <Sun size={15} /> : <Moon size={15} />}
               </button>

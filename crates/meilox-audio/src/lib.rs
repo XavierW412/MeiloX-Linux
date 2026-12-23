@@ -4,10 +4,12 @@
 pub mod decoder;
 pub mod dsp;
 pub mod engine;
+pub mod stream;
 
 pub use decoder::{AudioDecoder, AudioSpec, DecodeError};
 pub use dsp::EqualizerBank;
 pub use engine::AudioEngine;
+pub use stream::{StreamWriter, StreamingMediaSource, create_streaming_media_source};
 
 use std::hash::{BuildHasher, RandomState};
 

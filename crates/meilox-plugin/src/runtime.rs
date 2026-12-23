@@ -152,13 +152,21 @@ pub struct ReqwestTransport {
 
 impl ReqwestTransport {
     pub fn new() -> Result<Self, RuntimeError> {
+        static SHARED_CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+        if let Some(existing) = SHARED_CLIENT.get() {
+            return Ok(Self {
+                client: existing.clone(),
+            });
+        }
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(8))
             .timeout(Duration::from_secs(15))
+            .pool_max_idle_per_host(8)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| RuntimeError::Transport(e.to_string()))?;
+        let _ = SHARED_CLIENT.set(client.clone());
         Ok(Self { client })
     }
 }
